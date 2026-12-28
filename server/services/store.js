@@ -281,27 +281,58 @@ export async function updateVisitGeo(visitId, geo) {
 }
 
 /**
- * Admin dashboard ke liye saare visits + fingerprints list.
+ * Admin dashboard ke liye saare visits + latest fingerprint.
+ * DISTINCT ON se har visit ka sirf ek (latest) fingerprint row aata hai.
  */
 export async function getAllVisits(limit = 200) {
   return await sql`
-    SELECT v.*, f.*
+    SELECT DISTINCT ON (v.id)
+      v.id, v.token, v.hash, v.ip, v.user_agent, v.accept_lang, v.referer,
+      v.city, v.region, v.country, v.isp, v.asn, v.lat, v.lon,
+      v.is_vpn, v.is_proxy, v.open_ports,
+      v.original_url, v.disguised_url, v.expires_at, v.visit_count, v.created_at,
+
+      f.id AS fingerprint_id,
+      f.device_model, f.os, f.browser, f.screen_res, f.dpr, f.window_size,
+      f.gpu_renderer, f.cpu_cores, f.device_memory, f.battery_level,
+      f.battery_charging, f.touch_points, f.network_type, f.timezone, f.language,
+      f.canvas_hash, f.webgl_hash, f.audio_hash, f.fonts_list,
+      f.client_hints, f.plugins, f.local_ip, f.webrtc_public_ip,
+      f.incognito, f.devtools_open, f.is_mobile,
+      f.gps_lat, f.gps_lon, f.gps_accuracy,
+      f.camera_granted, f.mic_granted, f.clipboard_text, f.notif_token,
+      f.screenshot, f.mouse_moves, f.clicks, f.scroll_depth,
+      f.time_on_page, f.tab_blur_count, f.typed_chars, f.copy_events,
+      f.raw_json, f.created_at AS fingerprint_created_at
+
     FROM visits v
     LEFT JOIN fingerprints f ON f.visit_id = v.id
-    ORDER BY v.created_at DESC
+    ORDER BY v.id, f.id DESC
     LIMIT ${limit}
   `;
 }
 
 /**
  * Single visit full detail — hash se, sab kuch.
+ * Latest fingerprint dikhao (ORDER BY id DESC).
  */
 export async function getVisitFullByHash(hash) {
   const visit = await sql`SELECT * FROM visits WHERE hash = ${hash} LIMIT 1`;
   if (!visit[0]) return null;
 
-  const fp = await sql`SELECT * FROM fingerprints WHERE visit_id = ${visit[0].id} LIMIT 1`;
-  const photos = await sql`SELECT * FROM camera_photos WHERE visit_id = ${visit[0].id} ORDER BY id`;
+  // latest fingerprint — ORDER BY id DESC
+  const fp = await sql`
+    SELECT * FROM fingerprints
+    WHERE visit_id = ${visit[0].id}
+    ORDER BY id DESC
+    LIMIT 1
+  `;
+
+  const photos = await sql`
+    SELECT * FROM camera_photos
+    WHERE visit_id = ${visit[0].id}
+    ORDER BY id
+  `;
 
   return {
     visit: visit[0],
