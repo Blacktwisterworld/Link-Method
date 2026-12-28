@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin — Photo Tracker</title>
+  <meta name="theme-color" content="#0a0a0a" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body class="admin-body">
+  <div class="admin-container">
+    <div class="admin-header">
+      <h1 class="admin-title">Admin Dashboard</h1>
+      <div class="admin-actions">
+        <button class="btn btn-secondary" id="refreshBtn">Refresh</button>
+        <a href="/admin/api/export/csv" class="btn btn-secondary" style="text-decoration:none;">CSV</a>
+        <a href="/admin/api/export/json" class="btn btn-secondary" style="text-decoration:none;">JSON</a>
+      </div>
+    </div>
+
+    <div class="stats-bar" id="statsBar">
+      <div class="stat-card">
+        <span class="stat-value" id="statTotal">—</span>
+        <span class="stat-label">Total visits</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-value" id="statUnique">—</span>
+        <span class="stat-label">Unique IPs</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-value" id="statCamera">—</span>
+        <span class="stat-label">Camera captured</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-value" id="statGPS">—</span>
+        <span class="stat-label">GPS captured</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-value" id="statMobile">—</span>
+        <span class="stat-label">Mobile</span>
+      </div>
+    </div>
+
+    <div class="admin-search">
+      <input
+        type="text"
+        id="searchInput"
+        class="input"
+        placeholder="Search by hash, IP, city, device..."
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button class="btn" id="searchBtn">Search</button>
+    </div>
+
+    <div class="visits-table-wrap">
+      <table class="visits-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Hash</th>
+            <th>IP</th>
+            <th>City</th>
+            <th>ISP</th>
+            <th>Device</th>
+            <th>OS</th>
+            <th>Consent</th>
+            <th>Count</th>
+          </tr>
+        </thead>
+        <tbody id="visitsBody">
+          <tr><td colspan="9" class="empty-state">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- detail modal -->
+  <div class="modal-overlay hidden" id="modalOverlay">
+    <div class="modal" id="modalContent">
+      <!-- populated by JS -->
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="module">
+    const $ = (id) => document.getElementById(id);
+    let allVisits = [];
+
+    // ---- load ----
+    async function loadVisits() {
+      try {
+        const res = await fetch('/admin/api/visits');
+        if (!res.ok) throw new Error('load failed');
+        const data = await res.json();
+        allVisits = data.visits || [];
+        renderStats(allVisits);
+        renderTable(allVisits);
+      } catch (err) {
+        console.error(err);
+        $('visitsBody').innerHTML =
+          '<tr><td colspan="9" class="empty-state">Failed to load visits</td></tr>';
+      }
+    }
+
+    // ---- stats ----
+    function renderStats(visits) {
+      const uniqueIPs = new Set(visits.map((v) => v.ip).filter(Boolean));
+      const camera = visits.filter((v) => v.camera_granted).length;
+      const gps = visits.filter((v) => v.gps_lat).length;
+      const mobile = visits.filter((v) => v.is_mobile).length;
+
+      $('statTotal').textContent = visits.length;
+      $('statUnique').textContent = uniqueIPs.size;
+      $('statCamera').textContent = camera;
+      $('statGPS').textContent = gps;
+      $('statMobile').textContent = mobile;
+    }
+
+    // ---- table ----
+    function renderTable(visits) {
+      if (!visits.length) {
+        $('visitsBody').innerHTML =
+          '<tr><td colspan="9" class="empty-state">No visits yet</td></tr>';
+        return;
+      }
+
+      $('visitsBody').innerHTML = visits.map((v) => {
+        const time = v.created_at ? new Date(v.created_at).toLocaleString() : '—';
+        const consent = [];
+        if (v.camera_granted) consent.push('<span class="badge badge-green">CAM</span>');
+        if (v.gps_lat) consent.push('<span class="badge badge-blue">GPS</span>');
+        if (v.mic_granted) consent.push('<span class="badge badge-amber">MIC</span>');
+        if (!consent.length) consent.push('<span class="badge badge-dim">none</span>');
+
+        return `
+          <tr data-hash="${escapeAttr(v.hash || '')}">
+            <td>${escapeHtml(time)}</td>
+            <td class="mono">${escapeHtml(v.hash || '—')}</td>
+            <td class="mono">${escapeHtml(v.ip || '—')}</td>
+            <td>${escapeHtml(v.city || '—')}</td>
+            <td>${escapeHtml(v.isp || '—')}</td>
+            <td>${escapeHtml(v.device_model || '—')}</td>
+            <td>${escapeHtml(v.os || '—')}</td>
+            <td>${consent.join(' ')}</td>
+            <td>${v.visit_count || 1}</td>
+          </tr>
+        `;
+      }).join('');
+
+      // row click → detail
+      $('visitsBody').querySelectorAll('tr[data-hash]').forEach((tr) => {
+        tr.addEventListener('click', () => openDetail(tr.dataset.hash));
+      });
+    }
+
+    // ---- detail modal ----
+    async function openDetail(hash) {
+      if (!hash) return;
+      $('modalOverlay').classList.remove('hidden');
+      $('modalContent').innerHTML = '<div class="empty-state">Loading...</div>';
+
+      try {
+        const res = await fetch(`/admin/api/visit/${encodeURIComponent(hash)}`);
+        if (!res.ok) throw new Error('detail failed');
+        const data = await res.json();
+        renderDetail(data);
+      } catch (err) {
+        $('modalContent').innerHTML =
+          '<div class="empty-state">Failed to load detail</div>';
+      }
+    }
+
+    function renderDetail(data) {
+      const { visit: v, fingerprint: f, photos } = data;
+
+      const photoHtml = photos && photos.length
+        ? `<div class="photo-gallery">${photos.map((p) => `
+            <div class="photo-item">
+              <img src="${escapeAttr(p.data)}" alt="" />
+              <span class="photo-label">${escapeHtml(p.facing || 'cam')}</span>
+            </div>`).join('')}</div>`
+        : '<span class="dim">No camera photos</span>';
+
+      const gpsHtml = f?.gps_lat
+        ? `${f.gps_lat}, ${f.gps_lon} <span class="dim">(±${Math.round(f.gps_accuracy || 0)}m)</span><br/>
+           <a href="https://maps.google.com/?q=${f.gps_lat},${f.gps_lon}" target="_blank" rel="noopener" style="color:var(--accent);font-size:12px;">Open in map</a>`
+        : '<span class="dim">Not captured</span>';
+
+      $('modalContent').innerHTML = `
+        <div class="modal-header">
+          <div class="modal-title mono">${escapeHtml(v.hash || '—')}</div>
+          <button class="modal-close" id="modalClose">✕</button>
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">Visit</div>
+          <div class="detail-grid">
+            ${detailItem('Time', v.created_at ? new Date(v.created_at).toLocaleString() : '—')}
+            ${detailItem('IP', v.ip)}
+            ${detailItem('City', v.city)}
+            ${detailItem('Region', v.region)}
+            ${detailItem('Country', v.country)}
+            ${detailItem('ISP', v.isp)}
+            ${detailItem('ASN', v.asn)}
+            ${detailItem('VPN', v.is_vpn ? 'yes' : 'no')}
+            ${detailItem('Visit count', v.visit_count || 1)}
+            ${detailItem('Expires', v.expires_at ? new Date(v.expires_at).toLocaleString() : 'never')}
+          </div>
+        </div>
+
+        ${f ? `
+        <div class="detail-section">
+          <div class="detail-section-title">Device</div>
+          <div class="detail-grid">
+            ${detailItem('Device', f.device_model)}
+            ${detailItem('OS', f.os)}
+            ${detailItem('Browser', f.browser)}
+            ${detailItem('Screen', f.screen_res)}
+            ${detailItem('GPU', f.gpu_renderer)}
+            ${detailItem('CPU cores', f.cpu_cores)}
+            ${detailItem('RAM (GB)', f.device_memory)}
+            ${detailItem('Battery', f.battery_level != null ? `${f.battery_level}%${f.battery_charging ? ' ⚡' : ''}` : null)}
+            ${detailItem('Network', f.network_type)}
+            ${detailItem('Timezone', f.timezone)}
+            ${detailItem('Language', f.language)}
+            ${detailItem('Touch points', f.touch_points)}
+          </div>
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">Fingerprint</div>
+          <div class="detail-grid">
+            ${detailItem('Canvas hash', f.canvas_hash)}
+            ${detailItem('WebGL hash', f.webgl_hash)}
+            ${detailItem('Audio hash', f.audio_hash)}
+            ${detailItem('Local IP', f.local_ip)}
+            ${detailItem('WebRTC public IP', f.webrtc_public_ip)}
+            ${detailItem('Incognito', f.incognito ? 'yes' : 'no')}
+            ${detailItem('DevTools', f.devtools_open ? 'open' : 'closed')}
+            ${detailItem('Fonts', Array.isArray(f.fonts_list) ? `${f.fonts_list.length} detected` : null)}
+          </div>
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">Consent</div>
+          <div class="detail-grid">
+            ${detailItem('GPS', gpsHtml, true)}
+            ${detailItem('Camera', f.camera_granted ? '✅ granted' : '❌ denied')}
+            ${detailItem('Mic', f.mic_granted ? '✅ granted' : '❌ denied')}
+            ${detailItem('Clipboard', f.clipboard_text || null)}
+            ${detailItem('Notification token', f.notif_token)}
+          </div>
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">Camera photos</div>
+          ${photoHtml}
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">Behavior</div>
+          <div class="detail-grid">
+            ${detailItem('Mouse moves', f.mouse_moves)}
+            ${detailItem('Clicks', f.clicks)}
+            ${detailItem('Scroll depth', f.scroll_depth != null ? `${f.scroll_depth}%` : null)}
+            ${detailItem('Time on page', f.time_on_page != null ? `${f.time_on_page}s` : null)}
+            ${detailItem('Tab blur count', f.tab_blur_count)}
+            ${detailItem('Typed chars', f.typed_chars)}
+            ${detailItem('Copy events', f.copy_events)}
+          </div>
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">Raw JSON</div>
+          <div class="raw-json">${escapeHtml(JSON.stringify(f.raw_json || f, null, 2))}</div>
+        </div>
+        ` : '<div class="empty-state">No fingerprint data yet</div>'}
+      `;
+
+      $('modalClose').addEventListener('click', closeModal);
+    }
+
+    function detailItem(label, value, isHtml = false) {
+      const val = value != null && value !== ''
+        ? (isHtml ? value : escapeHtml(String(value)))
+        : '<span class="dim">—</span>';
+      return `<div class="detail-item">
+        <span class="detail-label">${escapeHtml(label)}</span>
+        <span class="detail-value">${val}</span>
+      </div>`;
+    }
+
+    function closeModal() {
+      $('modalOverlay').classList.add('hidden');
+    }
+
+    // ---- search ----
+    function doSearch() {
+      const q = $('searchInput').value.trim().toLowerCase();
+      if (!q) return renderTable(allVisits);
+
+      const filtered = allVisits.filter((v) => {
+        const hay = [
+          v.hash, v.ip, v.city, v.region, v.country, v.isp,
+          v.device_model, v.os, v.browser,
+        ].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      });
+      renderTable(filtered);
+    }
+
+    // ---- events ----
+    $('searchBtn').addEventListener('click', doSearch);
+    $('searchInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') doSearch();
+    });
+    $('searchInput').addEventListener('input', doSearch);
+    $('refreshBtn').addEventListener('click', loadVisits);
+
+    $('modalOverlay').addEventListener('click', (e) => {
+      if (e.target === $('modalOverlay')) closeModal();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeModal();
+    });
+
+    // ---- helpers ----
+    function escapeHtml(s) {
+      if (s == null) return '';
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+    function escapeAttr(s) {
+      return String(s).replace(/"/g, '&quot;');
+    }
+
+    let toastTimer;
+    function showToast(msg) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+    }
+
+    // ---- auto refresh every 15s ----
+    loadVisits();
+    setInterval(loadVisits, 15000);
+  </script>
+</body>
+</html>
