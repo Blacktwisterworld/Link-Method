@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Photo Tracker</title>
+  <meta name="theme-color" content="#0a0a0a" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body class="home-body">
+  <div class="home-container">
+    <h1 class="home-title">Photo Tracker</h1>
+    <p class="home-subtitle">Paste a link, get a tracking link + hash</p>
+
+    <div class="card">
+      <label class="card-label" for="originalUrl">Original link</label>
+      <input
+        type="url"
+        id="originalUrl"
+        class="input"
+        placeholder="https://example.com/photos/abc.jpg"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button id="generateBtn" class="btn">Generate tracking link</button>
+    </div>
+
+    <div class="card hidden" id="resultCard">
+      <label class="card-label">Disguised link</label>
+      <div class="result-box">
+        <div class="result-row">
+          <span class="result-label">Share this link</span>
+          <div class="result-value" id="disguisedUrl"></div>
+          <button class="copy-btn" data-copy="disguisedUrl">Copy</button>
+        </div>
+      </div>
+
+      <label class="card-label">Hash code (15 chars)</label>
+      <div class="result-box">
+        <div class="result-row">
+          <span class="result-label">Save this hash — lookup ke liye</span>
+          <div class="result-value hash" id="hashCode"></div>
+          <button class="copy-btn" data-copy="hashCode">Copy</button>
+        </div>
+      </div>
+
+      <div class="result-row">
+        <span class="result-label">Expires</span>
+        <span class="result-value" id="expiresAt"></span>
+      </div>
+
+      <a href="/lookup.html" class="btn btn-secondary text-center" style="text-decoration:none;">
+        Go to lookup page
+      </a>
+    </div>
+
+    <a href="/admin" class="btn btn-secondary text-center" style="text-decoration:none;">
+      Admin dashboard
+    </a>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="module">
+    const $ = (id) => document.getElementById(id);
+
+    $('generateBtn').addEventListener('click', generate);
+    $('originalUrl').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') generate();
+    });
+
+    // copy buttons
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-copy]');
+      if (!btn) return;
+      const target = $(btn.dataset.copy);
+      if (target) copyText(target.textContent, btn);
+    });
+
+    async function generate() {
+      const url = $('originalUrl').value.trim();
+
+      if (!url) {
+        showToast('Link paste karo pehle');
+        return;
+      }
+
+      const btn = $('generateBtn');
+      btn.disabled = true;
+      btn.textContent = 'Generating...';
+
+      try {
+        const res = await fetch('/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ originalUrl: url }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          showToast(data.error || 'Generate failed');
+          return;
+        }
+
+        // result dikhao
+        $('disguisedUrl').textContent = data.disguisedUrl;
+        $('hashCode').textContent = data.hash;
+        $('expiresAt').textContent = data.expiresAt
+          ? new Date(data.expiresAt).toLocaleString()
+          : 'Never';
+        $('resultCard').classList.remove('hidden');
+        showToast('Tracking link ready');
+      } catch (err) {
+        showToast('Network error');
+        console.error(err);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Generate tracking link';
+      }
+    }
+
+    async function copyText(text, btn) {
+      try {
+        await navigator.clipboard.writeText(text);
+        const old = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = old; }, 1200);
+      } catch {
+        showToast('Copy failed — manually select karo');
+      }
+    }
+
+    let toastTimer;
+    function showToast(msg) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+    }
+  </script>
+</body>
+</html>
