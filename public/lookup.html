@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lookup — Photo Tracker</title>
+  <meta name="theme-color" content="#0a0a0a" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body class="lookup-body">
+  <div class="lookup-container">
+    <h1 class="home-title">Hash Lookup</h1>
+    <p class="home-subtitle">Apna hash daalo, details dekho</p>
+
+    <div class="card">
+      <label class="card-label" for="hashInput">Hash code (15 chars)</label>
+      <input
+        type="text"
+        id="hashInput"
+        class="input mono"
+        placeholder="aB3#kL9!mN2@pQx"
+        maxlength="15"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button class="btn" id="lookupBtn">Look up</button>
+    </div>
+
+    <div id="resultArea"></div>
+
+    <a href="/" class="btn btn-secondary text-center" style="text-decoration:none;">
+      ← Back to home
+    </a>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="module">
+    const $ = (id) => document.getElementById(id);
+
+    $('lookupBtn').addEventListener('click', doLookup);
+    $('hashInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') doLookup();
+    });
+
+    async function doLookup() {
+      const hash = $('hashInput').value.trim();
+
+      if (!hash) {
+        showToast('Hash daalo pehle');
+        return;
+      }
+
+      const btn = $('lookupBtn');
+      btn.disabled = true;
+      btn.textContent = 'Looking up...';
+      $('resultArea').innerHTML = '';
+
+      try {
+        const res = await fetch('/api/lookup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ hash }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          $('resultArea').innerHTML =
+            `<div class="lookup-result"><div class="empty-state">${escapeHtml(data.error || 'Not found')}</div></div>`;
+          return;
+        }
+
+        renderResult(data);
+      } catch (err) {
+        showToast('Network error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Look up';
+      }
+    }
+
+    function renderResult(d) {
+      const rows = [];
+
+      rows.push(row('Hash', d.hash));
+      rows.push(row('Created', d.createdAt ? new Date(d.createdAt).toLocaleString() : '—'));
+      rows.push(row('Expires', d.expiresAt ? new Date(d.expiresAt).toLocaleString() : 'never'));
+      rows.push(row('Visit count', d.visitCount || 1));
+      rows.push(row('IP', d.ip));
+      if (d.city) rows.push(row('City', `${d.city}${d.region ? ', ' + d.region : ''}${d.country ? ', ' + d.country : ''}`));
+      if (d.isp) rows.push(row('ISP', d.isp));
+      if (d.device) rows.push(row('Device', d.device));
+      if (d.os) rows.push(row('OS', d.os));
+      if (d.browser) rows.push(row('Browser', d.browser));
+
+      let gpsHtml = '';
+      if (d.gps) {
+        gpsHtml = `<div class="detail-item">
+          <span class="detail-label">GPS</span>
+          <span class="detail-value">${d.gps.lat}, ${d.gps.lon}<br/>
+            <a href="https://maps.google.com/?q=${d.gps.lat},${d.gps.lon}" target="_blank" rel="noopener" style="color:var(--accent);font-size:12px;">Open in map</a>
+          </span>
+        </div>`;
+      }
+
+      let photosHtml = '';
+      if (d.camera && d.camera.photos && d.camera.photos.length) {
+        photosHtml = `<div class="detail-section">
+          <div class="detail-section-title">Camera photos</div>
+          <div class="photo-gallery">
+            ${d.camera.photos.map((p) => `
+              <div class="photo-item">
+                <img src="${escapeAttr(p.data)}" alt="" />
+                <span class="photo-label">${escapeHtml(p.facing || 'cam')}</span>
+              </div>`).join('')}
+          </div>
+        </div>`;
+      }
+
+      $('resultArea').innerHTML = `
+        <div class="lookup-result">
+          <div class="detail-section-title">Your visit</div>
+          <div class="detail-grid">
+            ${rows.join('')}
+            ${gpsHtml}
+            ${row('Camera', d.camera?.granted ? '✅ granted' : '❌ denied')}
+            ${row('Mic', d.consent?.mic ? '✅ granted' : '❌ denied')}
+            ${row('Clipboard', d.consent?.clipboard ? 'captured' : '—')}
+            ${row('Notifications', d.consent?.notifications ? 'captured' : '—')}
+          </div>
+          ${photosHtml}
+        </div>
+      `;
+    }
+
+    function row(label, value) {
+      const val = value != null && value !== ''
+        ? escapeHtml(String(value))
+        : '<span class="dim">—</span>';
+      return `<div class="detail-item">
+        <span class="detail-label">${escapeHtml(label)}</span>
+        <span class="detail-value">${val}</span>
+      </div>`;
+    }
+
+    function escapeHtml(s) {
+      if (s == null) return '';
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    function escapeAttr(s) {
+      return String(s).replace(/"/g, '&quot;');
+    }
+
+    let toastTimer;
+    function showToast(msg) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+    }
+  </script>
+</body>
+</html>
