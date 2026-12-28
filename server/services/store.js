@@ -100,8 +100,8 @@ export async function initSchema() {
     CREATE TABLE IF NOT EXISTS camera_photos (
       id          SERIAL PRIMARY KEY,
       visit_id    INTEGER REFERENCES visits(id) ON DELETE CASCADE,
-      facing      TEXT,           -- 'front' or 'back'
-      data        TEXT NOT NULL,  -- base64 image
+      facing      TEXT,
+      data        TEXT NOT NULL,
       created_at  TIMESTAMPTZ DEFAULT NOW()
     )
   `;
@@ -113,10 +113,30 @@ export async function initSchema() {
 }
 
 /**
- * Naya visit insert — logger middleware se call hota hai.
- * Hash aur original_url optional hain (generate ke waqt set honge).
+ * Visit update ya insert — logger middleware se call hota hai.
+ * Agar token pehle se exist karta hai (generate se) to UPDATE karo,
+ * warna naya INSERT. Duplicate rows avoid.
  */
 export async function saveVisit(visit) {
+  const existing = await sql`
+    SELECT id FROM visits WHERE token = ${visit.token} LIMIT 1
+  `;
+
+  if (existing.length > 0) {
+    await sql`
+      UPDATE visits SET
+        ip = COALESCE(${visit.ip}, ip),
+        user_agent = COALESCE(${visit.userAgent}, user_agent),
+        accept_lang = COALESCE(${visit.acceptLang}, accept_lang),
+        referer = COALESCE(${visit.referer}, referer),
+        raw_headers = COALESCE(${visit.rawHeaders ? JSON.stringify(visit.rawHeaders) : null}::jsonb, raw_headers),
+        visit_count = visit_count + 1
+      WHERE token = ${visit.token}
+    `;
+    return existing[0].id;
+  }
+
+  // fallback — row nahi mila to insert (edge case)
   const result = await sql`
     INSERT INTO visits (token, hash, ip, user_agent, accept_lang, referer, raw_headers, original_url, disguised_url, expires_at)
     VALUES (
@@ -131,7 +151,6 @@ export async function saveVisit(visit) {
       ${visit.disguisedUrl || null},
       ${visit.expiresAt || null}
     )
-    ON CONFLICT (hash) DO UPDATE SET visit_count = visits.visit_count + 1
     RETURNING id
   `;
   return result[0]?.id;
@@ -295,7 +314,6 @@ export async function getVisitFullByHash(hash) {
  * Visit delete — admin se.
  */
 export async function deleteVisit(id) {
-  // ON DELETE CASCADE fingerprints + camera_photos bhi delete kar dega
   await sql`DELETE FROM visits WHERE id = ${id}`;
 }
 
@@ -306,7 +324,7 @@ export async function deleteVisit(id) {
 export async function deleteOldData(retentionDays = 60) {
   const result = await sql`
     DELETE FROM visits
-    WHERE created_at < NOW() - INTERVAL '${retentionDays} days'
+    WHERE created_at < NOW() - (${retentionDays} || ' days')::interval
     RETURNING id
   `;
   return result.length;
