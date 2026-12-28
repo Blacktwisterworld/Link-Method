@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Redirecting...</title>
+  <meta name="theme-color" content="#0a0a0a" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body class="redirect-body">
+  <div class="redirect-container">
+    <div class="spinner"></div>
+    <p class="redirect-text">Opening...</p>
+  </div>
+
+  <script>
+    // redirect.html ab mostly fallback hai — track.html seedha /t/:token/redirect pe jata hai
+    // Agar koi yahan aaye to token nikaal ke redirect karo
+    (function () {
+      const params = new URLSearchParams(location.search);
+      const token = params.get('token');
+
+      if (token) {
+        setTimeout(() => {
+          location.href = `/t/${encodeURIComponent(token)}/redirect`;
+        }, 500);
+      } else {
+        setTimeout(() => {
+          location.href = '/';
+        }, 800);
+      }
+    })();
+  </script>
+</body>
+</html>
