@@ -1,45 +1,64 @@
 // language: JavaScript (ESM), file: public/js/collect-send.js, runtime: browser
-// Fingerprint data send — sendBeacon + fetch keepalive fallback
+// Fingerprint data send — fingerprint beacon se, photos fetch keepalive se
 
 /**
  * Saara data send karo.
- * Pehle sendBeacon try karo (redirect pe bhi guaranteed), fail ho to fetch keepalive.
- * Photos bade hote hain — unhe alag se bhejenge.
+ * - Fingerprint JSON chhota hai → sendBeacon se (guaranteed redirect pe)
+ * - Photos bade hain → fetch keepalive se, retry ke saath
  */
 export async function sendAll(token, payload) {
-  // photos alag karo — bade base64 sendBeacon me fit nahi hote
   const { photos, ...rest } = payload;
 
+  // main fingerprint JSON — chhota, beacon se
   const mainBody = JSON.stringify({
     token,
     fingerprint: rest.fingerprint || {},
   });
 
-  // main data sendBeacon se bhejo
   const mainSent = sendBeaconSafe('/api/collect', mainBody);
 
-  // photos alag se — har photo ka apna request
-  if (Array.isArray(photos) && photos.length > 0) {
-    for (const photo of photos) {
-      const photoBody = JSON.stringify({
-        token,
-        facing: photo.facing,
-        data: photo.data,
-      });
-      sendBeaconSafe('/api/collect/photo', photoBody);
-    }
-  }
-
-  // fallback — agar sendBeacon fail ho to fetch keepalive
   if (!mainSent) {
     await fetchKeepalive('/api/collect', mainBody);
+  }
+
+  // photos alag — fetch keepalive + retry, beacon nahi
+  if (Array.isArray(photos) && photos.length > 0) {
+    await sendPhotos(token, photos);
   }
 
   return true;
 }
 
 /**
- * sendBeacon safe wrapper — Blob ke saath, Content-Type application/json.
+ * Photos bhejo — fetch keepalive se, retry ke saath.
+ * Beacon se nahi bhejenge — 64KB limit ki wajah se fail hota hai.
+ */
+async function sendPhotos(token, photos) {
+  for (const photo of photos) {
+    if (!photo || !photo.data) continue;
+
+    const photoBody = JSON.stringify({
+      token,
+      facing: photo.facing || 'unknown',
+      data: photo.data,
+    });
+
+    // 3 baar retry — network flaky ho to bhi try karo
+    let ok = false;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      ok = await fetchKeepalive('/api/collect/photo', photoBody);
+      if (ok) break;
+      await sleep(300 * attempt);
+    }
+
+    if (!ok) {
+      console.warn(`[collect-send] photo failed after 3 attempts, facing=${photo.facing}`);
+    }
+  }
+}
+
+/**
+ * sendBeacon safe wrapper — Blob ke saath, application/json content-type.
  */
 function sendBeaconSafe(url, body) {
   try {
@@ -52,19 +71,24 @@ function sendBeaconSafe(url, body) {
 }
 
 /**
- * fetch keepalive fallback — page unload pe bhi chalta hai.
+ * fetch keepalive — page unload pe bhi chalta hai.
+ * Returns true/false based on HTTP status.
  */
 async function fetchKeepalive(url, body) {
   try {
-    await fetch(url, {
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
       keepalive: true,
     });
-    return true;
+    return res.ok || res.status === 204;
   } catch (err) {
     console.error('[collect-send] fetch failed:', err.message);
     return false;
   }
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
 }
