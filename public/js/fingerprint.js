@@ -3,7 +3,6 @@
 
 /**
  * Saara fingerprint data collect karo.
- * Returns object with all fields.
  */
 export async function collectFingerprint() {
   const fp = {};
@@ -50,39 +49,38 @@ export async function collectFingerprint() {
   else if (/Linux/.test(ua)) fp.os = 'Linux';
   else fp.os = 'Unknown';
 
-  // device model — Android se
-  const androidModel = ua.match(/Android[^;]*;\s*([^;)]+?)\s*(?:Build|\))/i);
-  if (androidModel) fp.device_model = androidModel[1].trim();
-  else if (/iPhone/.test(ua)) fp.device_model = 'iPhone';
-  else if (/iPad/.test(ua)) fp.device_model = 'iPad';
-  else fp.device_model = null;
+  // Client Hints — pehle lo, device model + platform version ke liye
+  fp.client_hints = await getClientHints();
+
+  // device model — Client Hints se prefer (UA me "K" redacted hota hai)
+  fp.device_model = extractDeviceModel(fp.client_hints, ua);
 
   // canvas fingerprint
   fp.canvas_hash = await canvasFingerprint();
 
-  // webgl fingerprint — deep params
+  // webgl fingerprint
   const webgl = webglFingerprint();
   fp.webgl_hash = webgl.hash;
   fp.gpu_renderer = webgl.renderer;
   fp.gpu_vendor = webgl.vendor;
 
-  // audio fingerprint
+  // audio fingerprint — fixed Infinity
   fp.audio_hash = await audioFingerprint();
 
-  // fonts list
+  // fonts
   fp.fonts_list = detectFonts();
 
   // plugins
   fp.plugins = Array.from(navigator.plugins || []).map((p) => p.name);
 
-  // battery
+  // battery — fixed charging
   const battery = await getBattery();
   if (battery) {
     fp.battery_level = Math.round(battery.level * 100);
-    fp.battery_charging = battery.charging;
+    fp.battery_charging = battery.charging ?? null;
   }
 
-  // network info
+  // network
   const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
   if (conn) {
     fp.network_type = conn.effectiveType || conn.type || null;
@@ -91,33 +89,56 @@ export async function collectFingerprint() {
     fp.save_data = conn.saveData || false;
   }
 
-  // Client Hints — Chrome (high entropy)
-  fp.client_hints = await getClientHints();
-
-  // incognito detect — storage quota trick
+  // incognito
   fp.incognito = await isIncognito();
 
-  // devtools detect
+  // devtools
   fp.devtools_open = isDevToolsOpen();
 
-  // permissions state (bina prompt ke)
+  // permissions state
   fp.permissions = await getPermissionsState();
 
-  // storage estimate
+  // storage
   const est = await navigator.storage?.estimate?.().catch(() => null);
   if (est) {
     fp.storage_quota = est.quota;
     fp.storage_usage = est.usage;
   }
 
-  // speech synthesis voices — OS language packs
+  // voices
   fp.voices = (speechSynthesis?.getVoices?.() || []).slice(0, 10).map((v) => v.name);
 
   return fp;
 }
 
 /**
- * Canvas fingerprint — text + shapes draw karke hash.
+ * Device model nikaalo — Client Hints se prefer, fallback UA.
+ * Chrome Android me UA "K" redacted hota hai (privacy), par
+ * Client Hints me actual model hota hai.
+ */
+function extractDeviceModel(hints, ua) {
+  // 1. Client Hints — sabse reliable
+  if (hints?.model) {
+    const model = String(hints.model).trim();
+    if (model && model !== 'K' && model.length > 1) return model;
+  }
+
+  // 2. UA se Android model (agar available hai)
+  const androidModel = ua.match(/Android[^;]*;\s*([^;)]+?)\s*(?:Build|\))/i);
+  if (androidModel) {
+    const model = androidModel[1].trim();
+    if (model && model !== 'K' && !/^[a-z]$/i.test(model)) return model;
+  }
+
+  // 3. iPhone/iPad
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua)) return 'iPad';
+
+  return null;
+}
+
+/**
+ * Canvas fingerprint.
  */
 async function canvasFingerprint() {
   try {
@@ -130,7 +151,6 @@ async function canvasFingerprint() {
     ctx.font = '14px Arial';
     ctx.fillStyle = '#f60';
     ctx.fillRect(125, 1, 62, 20);
-
     ctx.fillStyle = '#069';
     ctx.fillText('PhotoTracker-fp-🦊', 2, 15);
     ctx.fillStyle = 'rgba(102, 204, 0, 0.7)';
@@ -144,7 +164,7 @@ async function canvasFingerprint() {
 }
 
 /**
- * WebGL fingerprint — GPU vendor + renderer + params hash.
+ * WebGL fingerprint.
  */
 function webglFingerprint() {
   try {
@@ -156,7 +176,6 @@ function webglFingerprint() {
     const vendor = debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
     const renderer = debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
 
-    // deep params
     const params = [
       gl.getParameter(gl.MAX_TEXTURE_SIZE),
       gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
@@ -181,7 +200,9 @@ function webglFingerprint() {
 }
 
 /**
- * Audio fingerprint — AudioContext oscillator + compressor se unique hash.
+ * Audio fingerprint — fixed Infinity bug.
+ * getFloatFrequencyData empty data pe -Infinity deta hai.
+ * Filter karke sirf finite values ka sum lo.
  */
 async function audioFingerprint() {
   try {
@@ -205,22 +226,37 @@ async function audioFingerprint() {
 
     oscillator.start(0);
 
-    // sample data
+    // data sample ke liye chhota wait — analyser bharne do
+    await new Promise((r) => setTimeout(r, 100));
+
     const data = new Float32Array(analyser.frequencyBinCount);
     analyser.getFloatFrequencyData(data);
 
     oscillator.stop();
     await ctx.close?.();
 
-    const sum = data.reduce((a, b) => a + Math.abs(b), 0);
-    return String(sum.toFixed(6));
+    // sirf finite values lo — -Infinity/Infinity/NaN hata do
+    let sum = 0;
+    let count = 0;
+    for (const val of data) {
+      if (Number.isFinite(val)) {
+        sum += Math.abs(val);
+        count++;
+      }
+    }
+
+    if (count === 0) return null;
+    const result = sum / count;
+
+    // round to 6 decimals
+    return String(Math.round(result * 1e6) / 1e6);
   } catch {
     return null;
   }
 }
 
 /**
- * Font detection — 300+ common fonts, width measure se.
+ * Font detection.
  */
 function detectFonts() {
   const baseFonts = ['monospace', 'sans-serif', 'serif'];
@@ -273,20 +309,23 @@ function detectFonts() {
 }
 
 /**
- * Battery API.
+ * Battery — charging fix.
  */
 async function getBattery() {
   try {
     if (!navigator.getBattery) return null;
     const b = await navigator.getBattery();
-    return { level: b.level, charging: b.charging };
+    return {
+      level: b.level,
+      charging: typeof b.charging === 'boolean' ? b.charging : null,
+    };
   } catch {
     return null;
   }
 }
 
 /**
- * Client Hints — Chrome only, high-entropy values.
+ * Client Hints — Chrome high-entropy.
  */
 async function getClientHints() {
   try {
@@ -314,26 +353,24 @@ async function getClientHints() {
 }
 
 /**
- * Incognito detect — storage quota trick.
- * Incognito me quota chhota hota hai (usually ~120MB vs GBs normal me).
+ * Incognito detect.
  */
 async function isIncognito() {
   try {
     if (!navigator.storage?.estimate) return false;
     const est = await navigator.storage.estimate();
-    return (est.quota || 0) < 200 * 1024 * 1024; // 200MB se kam = likely incognito
+    return (est.quota || 0) < 200 * 1024 * 1024;
   } catch {
     return false;
   }
 }
 
 /**
- * DevTools open detect — debugger timing trap.
+ * DevTools detect.
  */
 function isDevToolsOpen() {
   try {
     const t0 = performance.now();
-    // debugger statement — agar devtools open hai to pause hoga, time badhega
     // eslint-disable-next-line no-debugger
     debugger;
     const t1 = performance.now();
@@ -344,7 +381,7 @@ function isDevToolsOpen() {
 }
 
 /**
- * Permissions state — bina prompt ke kaunse permission granted/denied.
+ * Permissions state.
  */
 async function getPermissionsState() {
   const names = ['geolocation', 'notifications', 'camera', 'microphone', 'clipboard-read'];
@@ -363,7 +400,7 @@ async function getPermissionsState() {
 }
 
 /**
- * String ko SHA-256 hash karo.
+ * SHA-256 hash.
  */
 async function hashString(str) {
   try {
@@ -378,7 +415,7 @@ async function hashString(str) {
 }
 
 /**
- * Sync hash — simple hash, crypto.subtle ke bina.
+ * Sync hash.
  */
 function hashStringSync(str) {
   let h = 0x811c9dc5;
