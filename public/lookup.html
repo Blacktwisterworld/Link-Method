@@ -81,29 +81,154 @@
     }
 
     function renderResult(d) {
-      const rows = [];
+      // ---- visit info ----
+      const visitRows = [];
+      visitRows.push(row('Hash', d.hash));
+      visitRows.push(row('Created', d.createdAt ? new Date(d.createdAt).toLocaleString() : '—'));
+      visitRows.push(row('Expires', d.expiresAt ? new Date(d.expiresAt).toLocaleString() : 'never'));
+      visitRows.push(row('Visit count', d.visitCount || 1));
+      visitRows.push(row('IP', d.ip));
+      if (d.city || d.region || d.country) {
+        visitRows.push(row('Location', [d.city, d.region, d.country].filter(Boolean).join(', ')));
+      }
+      if (d.isp) visitRows.push(row('ISP', d.isp));
+      if (d.asn) visitRows.push(row('ASN', d.asn));
+      if (d.isVpn) visitRows.push(row('VPN', 'yes'));
+      if (d.isProxy) visitRows.push(row('Proxy', 'yes'));
+      if (d.openPorts && d.openPorts.length) {
+        visitRows.push(row('Open ports', Array.isArray(d.openPorts) ? d.openPorts.join(', ') : JSON.stringify(d.openPorts)));
+      }
 
-      rows.push(row('Hash', d.hash));
-      rows.push(row('Created', d.createdAt ? new Date(d.createdAt).toLocaleString() : '—'));
-      rows.push(row('Expires', d.expiresAt ? new Date(d.expiresAt).toLocaleString() : 'never'));
-      rows.push(row('Visit count', d.visitCount || 1));
-      rows.push(row('IP', d.ip));
-      if (d.city) rows.push(row('City', `${d.city}${d.region ? ', ' + d.region : ''}${d.country ? ', ' + d.country : ''}`));
-      if (d.isp) rows.push(row('ISP', d.isp));
-      if (d.device) rows.push(row('Device', d.device));
-      if (d.os) rows.push(row('OS', d.os));
-      if (d.browser) rows.push(row('Browser', d.browser));
+      // ---- device info ----
+      const deviceRows = [];
+      if (d.deviceModel) deviceRows.push(row('Device', d.deviceModel));
+      if (d.os) deviceRows.push(row('OS', d.os));
+      if (d.browser) deviceRows.push(row('Browser', d.browser));
+      if (d.platform) deviceRows.push(row('Platform', d.platform));
+      if (d.screenRes) deviceRows.push(row('Screen', d.screenRes));
+      if (d.screenAvail) deviceRows.push(row('Screen avail', d.screenAvail));
+      if (d.outerSize) deviceRows.push(row('Outer size', d.outerSize));
+      if (d.windowSize) deviceRows.push(row('Window size', d.windowSize));
+      if (d.dpr) deviceRows.push(row('DPR', d.dpr));
+      if (d.colorDepth) deviceRows.push(row('Color depth', d.colorDepth));
+      if (d.gpuRenderer) deviceRows.push(row('GPU', d.gpuRenderer));
+      if (d.gpuVendor) deviceRows.push(row('GPU vendor', d.gpuVendor));
+      if (d.cpuCores) deviceRows.push(row('CPU cores', d.cpuCores));
+      if (d.deviceMemory) deviceRows.push(row('RAM (GB)', d.deviceMemory));
+      if (d.batteryLevel != null) {
+        deviceRows.push(row('Battery', `${d.batteryLevel}%${d.batteryCharging ? ' ⚡' : ''}`));
+      }
+      if (d.networkType) deviceRows.push(row('Network', d.networkType));
+      if (d.networkDownlink != null) deviceRows.push(row('Downlink', `${d.networkDownlink} Mbps`));
+      if (d.networkRtt != null) deviceRows.push(row('RTT', `${d.networkRtt} ms`));
+      if (d.saveData) deviceRows.push(row('Save data', 'yes'));
+      if (d.timezone) deviceRows.push(row('Timezone', d.timezone));
+      if (d.language) deviceRows.push(row('Language', d.language));
+      if (Array.isArray(d.languages) && d.languages.length) {
+        deviceRows.push(row('Languages', d.languages.join(', ')));
+      }
+      if (d.locale) deviceRows.push(row('Locale', d.locale));
+      if (d.touchPoints) deviceRows.push(row('Touch points', d.touchPoints));
+      if (d.isMobile != null) deviceRows.push(row('Mobile', d.isMobile ? 'yes' : 'no'));
 
-      let gpsHtml = '';
-      if (d.gps) {
-        gpsHtml = `<div class="detail-item">
-          <span class="detail-label">GPS</span>
-          <span class="detail-value">${d.gps.lat}, ${d.gps.lon}<br/>
-            <a href="https://maps.google.com/?q=${d.gps.lat},${d.gps.lon}" target="_blank" rel="noopener" style="color:var(--accent);font-size:12px;">Open in map</a>
-          </span>
+      // ---- fingerprint info ----
+      const fpRows = [];
+      if (d.canvasHash) fpRows.push(row('Canvas hash', d.canvasHash));
+      if (d.webglHash) fpRows.push(row('WebGL hash', d.webglHash));
+      if (d.audioHash) fpRows.push(row('Audio hash', d.audioHash));
+      if (d.emojiHash) fpRows.push(row('Emoji hash', d.emojiHash));
+      if (d.mathHash) fpRows.push(row('Math hash', d.mathHash));
+      if (d.errorStackHash) fpRows.push(row('Error stack hash', d.errorStackHash));
+      if (d.localIp) fpRows.push(row('Local IP', d.localIp));
+      if (d.localIpv6) fpRows.push(row('Local IPv6', d.localIpv6));
+      if (d.webrtcPublicIp) fpRows.push(row('WebRTC public IP', d.webrtcPublicIp));
+      if (d.webrtcPublicIpv6) fpRows.push(row('WebRTC public IPv6', d.webrtcPublicIpv6));
+      if (d.natType) fpRows.push(row('NAT type', d.natType));
+      if (d.mdnsHostname) fpRows.push(row('mDNS hostname', d.mdnsHostname));
+      if (d.timeSkewMs != null) fpRows.push(row('Time skew', `${d.timeSkewMs} ms`));
+      if (d.incognito) fpRows.push(row('Incognito', 'yes'));
+      if (d.devtoolsOpen) fpRows.push(row('DevTools', 'open'));
+      if (Array.isArray(d.fontsList) && d.fontsList.length) {
+        fpRows.push(row('Fonts', `${d.fontsList.length} detected`));
+      }
+      if (Array.isArray(d.plugins) && d.plugins.length) {
+        fpRows.push(row('Plugins', `${d.plugins.length}`));
+      }
+      if (Array.isArray(d.voices) && d.voices.length) {
+        fpRows.push(row('Voices', `${d.voices.length} TTS voices`));
+      }
+      if (d.cssFeatures && typeof d.cssFeatures === 'object') {
+        const entries = Object.values(d.cssFeatures);
+        const enabled = entries.filter(Boolean).length;
+        fpRows.push(row('CSS features', `${enabled} / ${entries.length} supported`));
+      }
+      if (d.apiMatrix && typeof d.apiMatrix === 'object') {
+        const entries = Object.values(d.apiMatrix);
+        const enabled = entries.filter((v) => v === true || v === 'yes' || v === '1').length;
+        fpRows.push(row('API matrix', `${enabled} / ${entries.length} available`));
+      }
+      if (d.jsHeapSize != null) {
+        fpRows.push(row('JS heap', `${(d.jsHeapSize / 1024 / 1024).toFixed(1)} MB`));
+      }
+      if (d.jsHeapTotal != null) {
+        fpRows.push(row('JS heap total', `${(d.jsHeapTotal / 1024 / 1024).toFixed(1)} MB`));
+      }
+      if (d.jsHeapLimit != null) {
+        fpRows.push(row('JS heap limit', `${(d.jsHeapLimit / 1024 / 1024).toFixed(1)} MB`));
+      }
+      if (d.storageQuota != null) {
+        fpRows.push(row('Storage quota', `${(d.storageQuota / 1024 / 1024 / 1024).toFixed(2)} GB`));
+      }
+      if (d.storageUsage != null) {
+        fpRows.push(row('Storage usage', `${(d.storageUsage / 1024 / 1024).toFixed(1)} MB`));
+      }
+      if (d.storagePersisted != null) {
+        fpRows.push(row('Storage persisted', d.storagePersisted ? 'yes' : 'no'));
+      }
+
+      // ---- consent ----
+      const consentRows = [];
+      let gpsHtml = '<span class="dim">—</span>';
+      if (d.gps && d.gps.lat != null) {
+        const lines = [`${d.gps.lat}, ${d.gps.lon} <span class="dim">(±${Math.round(d.gps.accuracy || 0)}m)</span>`];
+        if (d.gps.altitude != null) {
+          lines.push(`<span class="dim">Altitude:</span> ${d.gps.altitude}m${d.gps.altitudeAccuracy != null ? ` (±${Math.round(d.gps.altitudeAccuracy)}m)` : ''}`);
+        }
+        if (d.gps.heading != null) lines.push(`<span class="dim">Heading:</span> ${Math.round(d.gps.heading)}°`);
+        if (d.gps.speed != null) lines.push(`<span class="dim">Speed:</span> ${d.gps.speed} m/s`);
+        if (d.gps.timestamp) lines.push(`<span class="dim">Time:</span> ${new Date(d.gps.timestamp).toLocaleString()}`);
+        lines.push(`<a href="https://maps.google.com/?q=${d.gps.lat},${d.gps.lon}" target="_blank" rel="noopener" style="color:var(--accent);font-size:12px;">Open in map</a>`);
+        gpsHtml = lines.join('<br/>');
+      }
+      consentRows.push(detailItemHtml('GPS', gpsHtml, true));
+      consentRows.push(row('Camera', d.camera?.granted ? '✅ granted' : '❌ denied'));
+      consentRows.push(row('Mic', d.mic ? '✅ granted' : '❌ denied'));
+      consentRows.push(row('Clipboard', d.clipboard || '—'));
+      consentRows.push(row('Notifications', d.notificationToken ? 'captured' : '—'));
+
+      // bluetooth
+      let btHtml = '';
+      if (Array.isArray(d.bluetoothDevices) && d.bluetoothDevices.length) {
+        btHtml = `<div class="detail-section">
+          <div class="detail-section-title">Bluetooth devices</div>
+          ${d.bluetoothDevices.map((x) =>
+            `<div class="mono" style="font-size:12px;">${escapeHtml(x.name || 'unnamed')} <span class="dim">(${escapeHtml(x.id || '—')})</span>${x.gatt_connected ? ' <span class="badge badge-green">connected</span>' : ''}</div>`
+          ).join('')}
         </div>`;
       }
 
+      // usb
+      let usbHtml = '';
+      if (Array.isArray(d.usbDevices) && d.usbDevices.length) {
+        usbHtml = `<div class="detail-section">
+          <div class="detail-section-title">USB devices</div>
+          ${d.usbDevices.map((x) =>
+            `<div class="mono" style="font-size:12px;">${escapeHtml(x.product_name || 'unnamed')} <span class="dim">VID:${escapeHtml(x.vendor_id || '—')} PID:${escapeHtml(x.product_id || '—')}</span>${x.serial_number ? `<br/><span class="dim">S/N:</span> ${escapeHtml(x.serial_number)}` : ''}</div>`
+          ).join('')}
+        </div>`;
+      }
+
+      // ---- camera photos ----
       let photosHtml = '';
       if (d.camera && d.camera.photos && d.camera.photos.length) {
         photosHtml = `<div class="detail-section">
@@ -118,18 +243,96 @@
         </div>`;
       }
 
+      // ---- behavior ----
+      const b = d.behavior || {};
+      const behaviorRows = [];
+      if (b.mouseMoves) behaviorRows.push(row('Mouse moves', b.mouseMoves));
+      if (b.clicks) behaviorRows.push(row('Clicks', b.clicks));
+      if (b.scrollDepth) behaviorRows.push(row('Scroll depth', `${b.scrollDepth}%`));
+      if (b.timeOnPage) behaviorRows.push(row('Time on page', `${b.timeOnPage}s`));
+      if (b.activeTimeMs) behaviorRows.push(row('Active time', `${(b.activeTimeMs / 1000).toFixed(1)}s`));
+      if (b.backgroundTimeMs) behaviorRows.push(row('Background time', `${(b.backgroundTimeMs / 1000).toFixed(1)}s`));
+      if (b.tabBlurCount) behaviorRows.push(row('Tab blur count', b.tabBlurCount));
+      if (b.typedChars) behaviorRows.push(row('Typed chars', b.typedChars));
+      if (b.copyEvents) behaviorRows.push(row('Copy events', b.copyEvents));
+      if (b.scrollEvents) behaviorRows.push(row('Scroll events', b.scrollEvents));
+      if (b.keyEvents) behaviorRows.push(row('Key events', b.keyEvents));
+      if (b.touchEvents) behaviorRows.push(row('Touch events', b.touchEvents));
+      if (b.pinchZooms) behaviorRows.push(row('Pinch zooms', b.pinchZooms));
+      if (b.zoomLevel && b.zoomLevel !== 1) behaviorRows.push(row('Zoom level', `${b.zoomLevel}x`));
+      if (b.clickThroughMs != null) behaviorRows.push(row('Click-through', `${b.clickThroughMs} ms`));
+      if (b.firstInteractionMs != null) behaviorRows.push(row('First interaction', `${b.firstInteractionMs} ms`));
+      if (b.lastInteractionMs != null) behaviorRows.push(row('Last interaction', `${b.lastInteractionMs} ms`));
+      if (b.deviceOrientationChanges) behaviorRows.push(row('Orientation changes', b.deviceOrientationChanges));
+      if (b.sessionId) behaviorRows.push(row('Session ID', b.sessionId));
+      if (b.referrer) behaviorRows.push(row('Referrer', b.referrer));
+      if (b.entryPage) behaviorRows.push(row('Entry page', b.entryPage));
+
+      const behaviorHtml = behaviorRows.length
+        ? `<div class="detail-section">
+            <div class="detail-section-title">Behavior</div>
+            <div class="detail-grid">${behaviorRows.join('')}</div>
+          </div>`
+        : '';
+
+      // ---- tap heatmap ----
+      let heatmapHtml = '';
+      if (Array.isArray(b.tapHeatmap) && b.tapHeatmap.length) {
+        heatmapHtml = `<div class="detail-section">
+          <div class="detail-section-title">Tap heatmap (${b.tapHeatmap.length} points)</div>
+          <div class="raw-json">${escapeHtml(JSON.stringify(b.tapHeatmap.slice(0, 20), null, 2))}${b.tapHeatmap.length > 20 ? `\n... +${b.tapHeatmap.length - 20} more` : ''}</div>
+        </div>`;
+      }
+
+      // ---- visibility timeline ----
+      let visibilityHtml = '';
+      if (Array.isArray(b.visibilityTimeline) && b.visibilityTimeline.length) {
+        visibilityHtml = `<div class="detail-section">
+          <div class="detail-section-title">Visibility timeline</div>
+          <div class="raw-json">${escapeHtml(JSON.stringify(b.visibilityTimeline.slice(0, 20), null, 2))}${b.visibilityTimeline.length > 20 ? `\n... +${b.visibilityTimeline.length - 20} more` : ''}</div>
+        </div>`;
+      }
+
+      // ---- raw json ----
+      let rawHtml = '';
+      if (d.rawJson) {
+        rawHtml = `<div class="detail-section">
+          <div class="detail-section-title">Raw JSON</div>
+          <div class="raw-json">${escapeHtml(JSON.stringify(d.rawJson, null, 2))}</div>
+        </div>`;
+      }
+
       $('resultArea').innerHTML = `
         <div class="lookup-result">
-          <div class="detail-section-title">Your visit</div>
-          <div class="detail-grid">
-            ${rows.join('')}
-            ${gpsHtml}
-            ${row('Camera', d.camera?.granted ? '✅ granted' : '❌ denied')}
-            ${row('Mic', d.consent?.mic ? '✅ granted' : '❌ denied')}
-            ${row('Clipboard', d.consent?.clipboard ? 'captured' : '—')}
-            ${row('Notifications', d.consent?.notifications ? 'captured' : '—')}
+          <div class="detail-section">
+            <div class="detail-section-title">Visit</div>
+            <div class="detail-grid">${visitRows.join('')}</div>
           </div>
+
+          ${deviceRows.length ? `
+          <div class="detail-section">
+            <div class="detail-section-title">Device</div>
+            <div class="detail-grid">${deviceRows.join('')}</div>
+          </div>` : ''}
+
+          ${fpRows.length ? `
+          <div class="detail-section">
+            <div class="detail-section-title">Fingerprint</div>
+            <div class="detail-grid">${fpRows.join('')}</div>
+          </div>` : ''}
+
+          <div class="detail-section">
+            <div class="detail-section-title">Consent</div>
+            <div class="detail-grid">${consentRows.join('')}</div>
+          </div>
+
+          ${btHtml}
+          ${usbHtml}
           ${photosHtml}
+          ${behaviorHtml}
+          ${heatmapHtml}
+          ${visibilityHtml}
+          ${rawHtml}
         </div>
       `;
     }
@@ -137,6 +340,13 @@
     function row(label, value) {
       const val = value != null && value !== ''
         ? escapeHtml(String(value))
+        : '<span class="dim">—</span>';
+      return detailItemHtml(label, val, true);
+    }
+
+    function detailItemHtml(label, value, isHtml = false) {
+      const val = value != null && value !== ''
+        ? (isHtml ? value : escapeHtml(String(value)))
         : '<span class="dim">—</span>';
       return `<div class="detail-item">
         <span class="detail-label">${escapeHtml(label)}</span>
