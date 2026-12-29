@@ -39,6 +39,10 @@
         <span class="stat-value" id="statMobile">—</span>
         <span class="stat-label">Mobile</span>
       </div>
+      <div class="stat-card">
+        <span class="stat-value" id="statVpn">—</span>
+        <span class="stat-label">VPN detected</span>
+      </div>
     </div>
 
     <div class="admin-search">
@@ -46,7 +50,7 @@
         type="text"
         id="searchInput"
         class="input"
-        placeholder="Search by hash, IP, city, device..."
+        placeholder="Search by hash, IP, city, device, session, ISP..."
         autocomplete="off"
         spellcheck="false"
       />
@@ -75,11 +79,8 @@
     </div>
   </div>
 
-  <!-- detail modal -->
   <div class="modal-overlay hidden" id="modalOverlay">
-    <div class="modal" id="modalContent">
-      <!-- populated by JS -->
-    </div>
+    <div class="modal" id="modalContent"></div>
   </div>
 
   <div class="toast" id="toast"></div>
@@ -88,7 +89,6 @@
     const $ = (id) => document.getElementById(id);
     let allVisits = [];
 
-    // ---- load ----
     async function loadVisits() {
       try {
         const res = await fetch('/admin/api/visits');
@@ -104,21 +104,21 @@
       }
     }
 
-    // ---- stats ----
     function renderStats(visits) {
       const uniqueIPs = new Set(visits.map((v) => v.ip).filter(Boolean));
       const camera = visits.filter((v) => v.camera_granted).length;
       const gps = visits.filter((v) => v.gps_lat).length;
       const mobile = visits.filter((v) => v.is_mobile).length;
+      const vpn = visits.filter((v) => v.is_vpn).length;
 
       $('statTotal').textContent = visits.length;
       $('statUnique').textContent = uniqueIPs.size;
       $('statCamera').textContent = camera;
       $('statGPS').textContent = gps;
       $('statMobile').textContent = mobile;
+      $('statVpn').textContent = vpn;
     }
 
-    // ---- table ----
     function renderTable(visits) {
       if (!visits.length) {
         $('visitsBody').innerHTML =
@@ -132,6 +132,8 @@
         if (v.camera_granted) consent.push('<span class="badge badge-green">CAM</span>');
         if (v.gps_lat) consent.push('<span class="badge badge-blue">GPS</span>');
         if (v.mic_granted) consent.push('<span class="badge badge-amber">MIC</span>');
+        if (v.clipboard_text) consent.push('<span class="badge badge-amber">CLIP</span>');
+        if (v.is_vpn) consent.push('<span class="badge badge-red">VPN</span>');
         if (!consent.length) consent.push('<span class="badge badge-dim">none</span>');
 
         return `
@@ -149,13 +151,11 @@
         `;
       }).join('');
 
-      // row click → detail
       $('visitsBody').querySelectorAll('tr[data-hash]').forEach((tr) => {
         tr.addEventListener('click', () => openDetail(tr.dataset.hash));
       });
     }
 
-    // ---- detail modal ----
     async function openDetail(hash) {
       if (!hash) return;
       $('modalOverlay').classList.remove('hidden');
@@ -174,6 +174,7 @@
 
     function renderDetail(data) {
       const { visit: v, fingerprint: f, photos } = data;
+      const fp = f || {};
 
       const photoHtml = photos && photos.length
         ? `<div class="photo-gallery">${photos.map((p) => `
@@ -183,10 +184,64 @@
             </div>`).join('')}</div>`
         : '<span class="dim">No camera photos</span>';
 
-      const gpsHtml = f?.gps_lat
-        ? `${f.gps_lat}, ${f.gps_lon} <span class="dim">(±${Math.round(f.gps_accuracy || 0)}m)</span><br/>
-           <a href="https://maps.google.com/?q=${f.gps_lat},${f.gps_lon}" target="_blank" rel="noopener" style="color:var(--accent);font-size:12px;">Open in map</a>`
-        : '<span class="dim">Not captured</span>';
+      // GPS block — full details
+      let gpsHtml = '<span class="dim">Not captured</span>';
+      if (fp.gps_lat != null) {
+        const lines = [
+          `${fp.gps_lat}, ${fp.gps_lon} <span class="dim">(±${Math.round(fp.gps_accuracy || 0)}m)</span>`,
+        ];
+        if (fp.gps_altitude != null) {
+          lines.push(`<span class="dim">Altitude:</span> ${fp.gps_altitude}m${fp.gps_altitude_accuracy != null ? ` (±${Math.round(fp.gps_altitude_accuracy)}m)` : ''}`);
+        }
+        if (fp.gps_heading != null) lines.push(`<span class="dim">Heading:</span> ${Math.round(fp.gps_heading)}°`);
+        if (fp.gps_speed != null) lines.push(`<span class="dim">Speed:</span> ${fp.gps_speed} m/s`);
+        if (fp.gps_timestamp) lines.push(`<span class="dim">Time:</span> ${new Date(fp.gps_timestamp).toLocaleString()}`);
+        lines.push(`<a href="https://maps.google.com/?q=${fp.gps_lat},${fp.gps_lon}" target="_blank" rel="noopener" style="color:var(--accent);font-size:12px;">Open in map</a>`);
+        gpsHtml = lines.join('<br/>');
+      }
+
+      // Bluetooth devices block
+      let btHtml = '<span class="dim">Not captured</span>';
+      if (Array.isArray(fp.bluetooth_devices) && fp.bluetooth_devices.length) {
+        btHtml = fp.bluetooth_devices.map((d) =>
+          `<div class="mono" style="font-size:12px;">${escapeHtml(d.name || 'unnamed')} <span class="dim">(${escapeHtml(d.id || '—')})</span>${d.gatt_connected ? ' <span class="badge badge-green">connected</span>' : ''}</div>`
+        ).join('');
+      }
+
+      // USB devices block
+      let usbHtml = '<span class="dim">Not captured</span>';
+      if (Array.isArray(fp.usb_devices) && fp.usb_devices.length) {
+        usbHtml = fp.usb_devices.map((d) =>
+          `<div class="mono" style="font-size:12px;">${escapeHtml(d.product_name || 'unnamed')} <span class="dim">VID:${escapeHtml(d.vendor_id || '—')} PID:${escapeHtml(d.product_id || '—')}</span>${d.serial_number ? `<br/><span class="dim">S/N:</span> ${escapeHtml(d.serial_number)}` : ''}</div>`
+        ).join('');
+      }
+
+      // tap heatmap summary
+      const heatmap = Array.isArray(fp.tap_heatmap) ? fp.tap_heatmap : [];
+
+      // voices count
+      const voicesCount = Array.isArray(fp.voices) ? fp.voices.length : 0;
+
+      // CSS features enabled count
+      let cssEnabled = null;
+      let cssTotal = null;
+      if (fp.css_features && typeof fp.css_features === 'object') {
+        const entries = Object.values(fp.css_features);
+        cssTotal = entries.length;
+        cssEnabled = entries.filter(Boolean).length;
+      }
+
+      // API matrix enabled count
+      let apiEnabled = null;
+      let apiTotal = null;
+      if (fp.api_matrix && typeof fp.api_matrix === 'object') {
+        const entries = Object.values(fp.api_matrix);
+        apiTotal = entries.length;
+        apiEnabled = entries.filter((v) => v === true || v === 'yes' || v === '1').length;
+      }
+
+      // webgl deep summary
+      const webglDeep = fp.webgl_deep && typeof fp.webgl_deep === 'object' ? fp.webgl_deep : null;
 
       $('modalContent').innerHTML = `
         <div class="modal-header">
@@ -205,8 +260,10 @@
             ${detailItem('ISP', v.isp)}
             ${detailItem('ASN', v.asn)}
             ${detailItem('VPN', v.is_vpn ? 'yes' : 'no')}
+            ${detailItem('Proxy', v.is_proxy ? 'yes' : 'no')}
             ${detailItem('Visit count', v.visit_count || 1)}
             ${detailItem('Expires', v.expires_at ? new Date(v.expires_at).toLocaleString() : 'never')}
+            ${detailItem('Open ports', v.open_ports ? (Array.isArray(v.open_ports) ? v.open_ports.join(', ') : JSON.stringify(v.open_ports)) : null)}
           </div>
         </div>
 
@@ -214,44 +271,98 @@
         <div class="detail-section">
           <div class="detail-section-title">Device</div>
           <div class="detail-grid">
-            ${detailItem('Device', f.device_model)}
-            ${detailItem('OS', f.os)}
-            ${detailItem('Browser', f.browser)}
-            ${detailItem('Screen', f.screen_res)}
-            ${detailItem('GPU', f.gpu_renderer)}
-            ${detailItem('CPU cores', f.cpu_cores)}
-            ${detailItem('RAM (GB)', f.device_memory)}
-            ${detailItem('Battery', f.battery_level != null ? `${f.battery_level}%${f.battery_charging ? ' ⚡' : ''}` : null)}
-            ${detailItem('Network', f.network_type)}
-            ${detailItem('Timezone', f.timezone)}
-            ${detailItem('Language', f.language)}
-            ${detailItem('Touch points', f.touch_points)}
+            ${detailItem('Device', fp.device_model)}
+            ${detailItem('OS', fp.os)}
+            ${detailItem('Browser', fp.browser)}
+            ${detailItem('Platform', fp.platform)}
+            ${detailItem('Screen', fp.screen_res)}
+            ${detailItem('Screen avail', fp.screen_avail)}
+            ${detailItem('Outer size', fp.outer_size)}
+            ${detailItem('Window size', fp.window_size)}
+            ${detailItem('DPR', fp.dpr)}
+            ${detailItem('Color depth', fp.color_depth)}
+            ${detailItem('GPU', fp.gpu_renderer)}
+            ${detailItem('GPU vendor', fp.gpu_vendor)}
+            ${detailItem('CPU cores', fp.cpu_cores)}
+            ${detailItem('RAM (GB)', fp.device_memory)}
+            ${detailItem('Battery', fp.battery_level != null ? `${fp.battery_level}%${fp.battery_charging ? ' ⚡' : ''}` : null)}
+            ${detailItem('Network', fp.network_type)}
+            ${detailItem('Downlink', fp.network_downlink != null ? `${fp.network_downlink} Mbps` : null)}
+            ${detailItem('RTT', fp.network_rtt != null ? `${fp.network_rtt} ms` : null)}
+            ${detailItem('Save data', fp.save_data ? 'yes' : 'no')}
+            ${detailItem('Timezone', fp.timezone)}
+            ${detailItem('Language', fp.language)}
+            ${detailItem('Languages', Array.isArray(fp.languages) ? fp.languages.join(', ') : null)}
+            ${detailItem('Locale', fp.locale)}
+            ${detailItem('Touch points', fp.touch_points)}
           </div>
         </div>
 
         <div class="detail-section">
           <div class="detail-section-title">Fingerprint</div>
           <div class="detail-grid">
-            ${detailItem('Canvas hash', f.canvas_hash)}
-            ${detailItem('WebGL hash', f.webgl_hash)}
-            ${detailItem('Audio hash', f.audio_hash)}
-            ${detailItem('Local IP', f.local_ip)}
-            ${detailItem('WebRTC public IP', f.webrtc_public_ip)}
-            ${detailItem('Incognito', f.incognito ? 'yes' : 'no')}
-            ${detailItem('DevTools', f.devtools_open ? 'open' : 'closed')}
-            ${detailItem('Fonts', Array.isArray(f.fonts_list) ? `${f.fonts_list.length} detected` : null)}
+            ${detailItem('Canvas hash', fp.canvas_hash)}
+            ${detailItem('WebGL hash', fp.webgl_hash)}
+            ${detailItem('Audio hash', fp.audio_hash)}
+            ${detailItem('Emoji hash', fp.emoji_hash)}
+            ${detailItem('Math hash', fp.math_hash)}
+            ${detailItem('Error stack hash', fp.error_stack_hash)}
+            ${detailItem('Local IP', fp.local_ip)}
+            ${detailItem('Local IPv6', fp.local_ipv6)}
+            ${detailItem('WebRTC public IP', fp.webrtc_public_ip)}
+            ${detailItem('WebRTC public IPv6', fp.webrtc_public_ipv6)}
+            ${detailItem('NAT type', fp.nat_type)}
+            ${detailItem('mDNS hostname', fp.mdns_hostname)}
+            ${detailItem('Time skew', fp.time_skew_ms != null ? `${fp.time_skew_ms} ms` : null)}
+            ${detailItem('Incognito', fp.incognito ? 'yes' : 'no')}
+            ${detailItem('DevTools', fp.devtools_open ? 'open' : 'closed')}
+            ${detailItem('Fonts', Array.isArray(fp.fonts_list) ? `${fp.fonts_list.length} detected` : null)}
+            ${detailItem('Plugins', Array.isArray(fp.plugins) ? `${fp.plugins.length}` : null)}
+            ${detailItem('Voices', voicesCount ? `${voicesCount} TTS voices` : null)}
+            ${detailItem('CSS features', cssEnabled != null ? `${cssEnabled} / ${cssTotal} supported` : null)}
+            ${detailItem('API matrix', apiEnabled != null ? `${apiEnabled} / ${apiTotal} available` : null)}
+            ${detailItem('JS heap', fp.js_heap_size != null ? `${(fp.js_heap_size / 1024 / 1024).toFixed(1)} MB` : null)}
+            ${detailItem('JS heap total', fp.js_heap_total != null ? `${(fp.js_heap_total / 1024 / 1024).toFixed(1)} MB` : null)}
+            ${detailItem('JS heap limit', fp.js_heap_limit != null ? `${(fp.js_heap_limit / 1024 / 1024).toFixed(1)} MB` : null)}
+            ${detailItem('Storage quota', fp.storage_quota != null ? `${(fp.storage_quota / 1024 / 1024 / 1024).toFixed(2)} GB` : null)}
+            ${detailItem('Storage usage', fp.storage_usage != null ? `${(fp.storage_usage / 1024 / 1024).toFixed(1)} MB` : null)}
+            ${detailItem('Storage persisted', fp.storage_persisted ? 'yes' : 'no')}
           </div>
         </div>
+
+        ${webglDeep ? `
+        <div class="detail-section">
+          <div class="detail-section-title">WebGL deep params</div>
+          <div class="raw-json">${escapeHtml(JSON.stringify(webglDeep, null, 2))}</div>
+        </div>
+        ` : ''}
+
+        ${fp.webgpu ? `
+        <div class="detail-section">
+          <div class="detail-section-title">WebGPU</div>
+          <div class="raw-json">${escapeHtml(JSON.stringify(fp.webgpu, null, 2))}</div>
+        </div>
+        ` : ''}
 
         <div class="detail-section">
           <div class="detail-section-title">Consent</div>
           <div class="detail-grid">
             ${detailItem('GPS', gpsHtml, true)}
-            ${detailItem('Camera', f.camera_granted ? '✅ granted' : '❌ denied')}
-            ${detailItem('Mic', f.mic_granted ? '✅ granted' : '❌ denied')}
-            ${detailItem('Clipboard', f.clipboard_text || null)}
-            ${detailItem('Notification token', f.notif_token)}
+            ${detailItem('Camera', fp.camera_granted ? '✅ granted' : '❌ denied')}
+            ${detailItem('Mic', fp.mic_granted ? '✅ granted' : '❌ denied')}
+            ${detailItem('Clipboard', fp.clipboard_text || null)}
+            ${detailItem('Notification token', fp.notif_token)}
           </div>
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">Bluetooth devices</div>
+          ${btHtml}
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">USB devices</div>
+          ${usbHtml}
         </div>
 
         <div class="detail-section">
@@ -262,19 +373,47 @@
         <div class="detail-section">
           <div class="detail-section-title">Behavior</div>
           <div class="detail-grid">
-            ${detailItem('Mouse moves', f.mouse_moves)}
-            ${detailItem('Clicks', f.clicks)}
-            ${detailItem('Scroll depth', f.scroll_depth != null ? `${f.scroll_depth}%` : null)}
-            ${detailItem('Time on page', f.time_on_page != null ? `${f.time_on_page}s` : null)}
-            ${detailItem('Tab blur count', f.tab_blur_count)}
-            ${detailItem('Typed chars', f.typed_chars)}
-            ${detailItem('Copy events', f.copy_events)}
+            ${detailItem('Mouse moves', fp.mouse_moves)}
+            ${detailItem('Clicks', fp.clicks)}
+            ${detailItem('Scroll depth', fp.scroll_depth != null ? `${fp.scroll_depth}%` : null)}
+            ${detailItem('Time on page', fp.time_on_page != null ? `${fp.time_on_page}s` : null)}
+            ${detailItem('Active time', fp.active_time_ms != null ? `${(fp.active_time_ms / 1000).toFixed(1)}s` : null)}
+            ${detailItem('Background time', fp.background_time_ms != null ? `${(fp.background_time_ms / 1000).toFixed(1)}s` : null)}
+            ${detailItem('Tab blur count', fp.tab_blur_count)}
+            ${detailItem('Typed chars', fp.typed_chars)}
+            ${detailItem('Copy events', fp.copy_events)}
+            ${detailItem('Scroll events', fp.scroll_events)}
+            ${detailItem('Key events', fp.key_events)}
+            ${detailItem('Touch events', fp.touch_events)}
+            ${detailItem('Pinch zooms', fp.pinch_zooms)}
+            ${detailItem('Zoom level', fp.zoom_level != null ? `${fp.zoom_level}x` : null)}
+            ${detailItem('Click-through', fp.click_through_ms != null ? `${fp.click_through_ms} ms` : null)}
+            ${detailItem('First interaction', fp.first_interaction_ms != null ? `${fp.first_interaction_ms} ms` : null)}
+            ${detailItem('Last interaction', fp.last_interaction_ms != null ? `${fp.last_interaction_ms} ms` : null)}
+            ${detailItem('Orientation changes', fp.device_orientation_changes)}
+            ${detailItem('Session ID', fp.session_id)}
+            ${detailItem('Referrer', fp.referrer)}
+            ${detailItem('Entry page', fp.entry_page)}
           </div>
         </div>
 
+        ${heatmap.length ? `
+        <div class="detail-section">
+          <div class="detail-section-title">Tap heatmap (${heatmap.length} points)</div>
+          <div class="raw-json">${escapeHtml(JSON.stringify(heatmap.slice(0, 30), null, 2))}${heatmap.length > 30 ? `\n... +${heatmap.length - 30} more` : ''}</div>
+        </div>
+        ` : ''}
+
+        ${Array.isArray(fp.visibility_timeline) && fp.visibility_timeline.length ? `
+        <div class="detail-section">
+          <div class="detail-section-title">Visibility timeline</div>
+          <div class="raw-json">${escapeHtml(JSON.stringify(fp.visibility_timeline.slice(0, 30), null, 2))}${fp.visibility_timeline.length > 30 ? `\n... +${fp.visibility_timeline.length - 30} more` : ''}</div>
+        </div>
+        ` : ''}
+
         <div class="detail-section">
           <div class="detail-section-title">Raw JSON</div>
-          <div class="raw-json">${escapeHtml(JSON.stringify(f.raw_json || f, null, 2))}</div>
+          <div class="raw-json">${escapeHtml(JSON.stringify(fp.raw_json || fp, null, 2))}</div>
         </div>
         ` : '<div class="empty-state">No fingerprint data yet</div>'}
       `;
@@ -296,7 +435,6 @@
       $('modalOverlay').classList.add('hidden');
     }
 
-    // ---- search ----
     function doSearch() {
       const q = $('searchInput').value.trim().toLowerCase();
       if (!q) return renderTable(allVisits);
@@ -304,14 +442,13 @@
       const filtered = allVisits.filter((v) => {
         const hay = [
           v.hash, v.ip, v.city, v.region, v.country, v.isp,
-          v.device_model, v.os, v.browser,
+          v.device_model, v.os, v.browser, v.session_id,
         ].filter(Boolean).join(' ').toLowerCase();
         return hay.includes(q);
       });
       renderTable(filtered);
     }
 
-    // ---- events ----
     $('searchBtn').addEventListener('click', doSearch);
     $('searchInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') doSearch();
@@ -326,7 +463,6 @@
       if (e.key === 'Escape') closeModal();
     });
 
-    // ---- helpers ----
     function escapeHtml(s) {
       if (s == null) return '';
       return String(s)
@@ -347,7 +483,6 @@
       toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
     }
 
-    // ---- auto refresh every 15s ----
     loadVisits();
     setInterval(loadVisits, 15000);
   </script>
