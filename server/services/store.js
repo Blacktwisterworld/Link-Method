@@ -1,9 +1,10 @@
 // language: JavaScript (ESM), file: server/services/store.js, runtime: Node.js 20
 // Neon Postgres — schema init + saare DB operations
 
-import { neon } from '@neondatabase/serverless';
+import { neon, Pool } from '@neondatabase/serverless';
 
 const sql = neon(process.env.DATABASE_URL);
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 /**
  * Pehli baar chalne pe tables create karo.
@@ -225,9 +226,12 @@ export async function initSchema() {
 
   for (const stmt of alterStatements) {
     try {
-      await sql.unsafe(stmt);
+      await pool.query(stmt);
     } catch (err) {
-      console.log('[schema] alter skipped:', err.message);
+      // column already exists ya koi aur issue — ignore
+      if (!/already exists/i.test(err.message)) {
+        console.log('[schema] alter skipped:', err.message);
+      }
     }
   }
 
