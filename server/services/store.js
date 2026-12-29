@@ -8,7 +8,6 @@ const sql = neon(process.env.DATABASE_URL);
 /**
  * Pehli baar chalne pe tables create karo.
  * Idempotent hai — har start pe safe call ho sakta hai.
- * Existing deployments ke liye ALTER TABLE ADD COLUMN bhi karta hai.
  */
 export async function initSchema() {
   await sql`
@@ -98,7 +97,12 @@ export async function initSchema() {
       storage_persisted     BOOLEAN,
 
       local_ip              TEXT,
+      local_ipv6            TEXT,
       webrtc_public_ip      TEXT,
+      webrtc_public_ipv6    TEXT,
+      nat_type              TEXT,
+      mdns_hostname         TEXT,
+      time_skew_ms          INTEGER,
 
       incognito             BOOLEAN,
       devtools_open         BOOLEAN,
@@ -128,6 +132,23 @@ export async function initSchema() {
       typed_chars           INTEGER,
       copy_events           INTEGER,
 
+      tap_heatmap           JSONB,
+      pinch_zooms           INTEGER,
+      zoom_level            REAL,
+      visibility_timeline   JSONB,
+      click_through_ms      INTEGER,
+      active_time_ms        INTEGER,
+      background_time_ms    INTEGER,
+      first_interaction_ms  INTEGER,
+      last_interaction_ms   INTEGER,
+      session_id            TEXT,
+      referrer              TEXT,
+      entry_page            TEXT,
+      scroll_events         INTEGER,
+      key_events            INTEGER,
+      touch_events          INTEGER,
+      device_orientation_changes INTEGER,
+
       raw_json              JSONB,
       created_at            TIMESTAMPTZ DEFAULT NOW()
     )
@@ -144,7 +165,6 @@ export async function initSchema() {
   `;
 
   // ALTER TABLE — existing deployments ke liye naye columns add karo
-  // (idempotent — ADD COLUMN IF NOT EXISTS)
   const alterStatements = [
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS user_agent TEXT`,
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS platform TEXT`,
@@ -173,6 +193,11 @@ export async function initSchema() {
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS storage_quota BIGINT`,
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS storage_usage BIGINT`,
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS storage_persisted BOOLEAN`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS local_ipv6 TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS webrtc_public_ipv6 TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS nat_type TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS mdns_hostname TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS time_skew_ms INTEGER`,
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS gps_altitude REAL`,
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS gps_altitude_accuracy REAL`,
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS gps_heading REAL`,
@@ -180,13 +205,28 @@ export async function initSchema() {
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS gps_timestamp TIMESTAMPTZ`,
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS bluetooth_devices JSONB`,
     `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS usb_devices JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS tap_heatmap JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS pinch_zooms INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS zoom_level REAL`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS visibility_timeline JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS click_through_ms INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS active_time_ms INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS background_time_ms INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS first_interaction_ms INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS last_interaction_ms INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS session_id TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS referrer TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS entry_page TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS scroll_events INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS key_events INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS touch_events INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS device_orientation_changes INTEGER`,
   ];
 
   for (const stmt of alterStatements) {
     try {
       await sql.unsafe(stmt);
     } catch (err) {
-      // column already exists ya koi aur issue — ignore
       console.log('[schema] alter skipped:', err.message);
     }
   }
@@ -195,11 +235,9 @@ export async function initSchema() {
   await sql`CREATE INDEX IF NOT EXISTS idx_visits_hash ON visits(hash)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_fingerprints_token ON fingerprints(token)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_visits_created ON visits(created_at)`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_fingerprints_session ON fingerprints(session_id)`;
 }
 
-/**
- * Visit update ya insert — logger middleware se call hota hai.
- */
 export async function saveVisit(visit) {
   const existing = await sql`
     SELECT id FROM visits WHERE token = ${visit.token} LIMIT 1
@@ -269,9 +307,6 @@ export async function getVisitByHash(hash) {
   return result[0] || null;
 }
 
-/**
- * Helper — JSONB stringify safe.
- */
 function jsonb(v) {
   if (v === null || v === undefined) return null;
   try {
@@ -282,8 +317,7 @@ function jsonb(v) {
 }
 
 /**
- * Fingerprint save — collect route se call hota hai.
- * Saare naye fields ke saath.
+ * Fingerprint save — saare naye fields ke saath.
  */
 export async function saveFingerprint(visitId, token, data) {
   const result = await sql`
@@ -299,13 +333,18 @@ export async function saveFingerprint(visitId, token, data) {
       keyboard_layout, voices, permissions, emoji_hash, math_hash, error_stack_hash,
       js_heap_size, js_heap_total, js_heap_limit,
       storage_quota, storage_usage, storage_persisted,
-      local_ip, webrtc_public_ip,
+      local_ip, local_ipv6, webrtc_public_ip, webrtc_public_ipv6,
+      nat_type, mdns_hostname, time_skew_ms,
       incognito, devtools_open, is_mobile,
       gps_lat, gps_lon, gps_accuracy, gps_altitude, gps_altitude_accuracy,
       gps_heading, gps_speed, gps_timestamp,
       camera_granted, mic_granted, clipboard_text, notif_token, screenshot,
       bluetooth_devices, usb_devices,
       mouse_moves, clicks, scroll_depth, time_on_page, tab_blur_count, typed_chars, copy_events,
+      tap_heatmap, pinch_zooms, zoom_level, visibility_timeline, click_through_ms,
+      active_time_ms, background_time_ms, first_interaction_ms, last_interaction_ms,
+      session_id, referrer, entry_page, scroll_events, key_events, touch_events,
+      device_orientation_changes,
       raw_json
     ) VALUES (
       ${visitId}, ${token},
@@ -327,7 +366,9 @@ export async function saveFingerprint(visitId, token, data) {
       ${data.emoji_hash || null}, ${data.math_hash || null}, ${data.error_stack_hash || null},
       ${data.js_heap_size || null}, ${data.js_heap_total || null}, ${data.js_heap_limit || null},
       ${data.storage_quota || null}, ${data.storage_usage || null}, ${data.storage_persisted ?? null},
-      ${data.local_ip || null}, ${data.webrtc_public_ip || null},
+      ${data.local_ip || null}, ${data.local_ipv6 || null},
+      ${data.webrtc_public_ip || null}, ${data.webrtc_public_ipv6 || null},
+      ${data.nat_type || null}, ${data.mdns_hostname || null}, ${data.time_skew_ms ?? null},
       ${data.incognito || false}, ${data.devtools_open || false}, ${data.is_mobile || false},
       ${data.gps_lat || null}, ${data.gps_lon || null}, ${data.gps_accuracy || null},
       ${data.gps_altitude || null}, ${data.gps_altitude_accuracy || null},
@@ -338,6 +379,13 @@ export async function saveFingerprint(visitId, token, data) {
       ${data.mouse_moves || 0}, ${data.clicks || 0}, ${data.scroll_depth || 0},
       ${data.time_on_page || 0}, ${data.tab_blur_count || 0}, ${data.typed_chars || 0},
       ${data.copy_events || 0},
+      ${jsonb(data.tap_heatmap)}::jsonb, ${data.pinch_zooms || 0}, ${data.zoom_level ?? 1},
+      ${jsonb(data.visibility_timeline)}::jsonb, ${data.click_through_ms ?? null},
+      ${data.active_time_ms || 0}, ${data.background_time_ms || 0},
+      ${data.first_interaction_ms ?? null}, ${data.last_interaction_ms ?? null},
+      ${data.session_id || null}, ${data.referrer || null}, ${data.entry_page || null},
+      ${data.scroll_events || 0}, ${data.key_events || 0}, ${data.touch_events || 0},
+      ${data.device_orientation_changes || 0},
       ${jsonb(data.raw_json)}::jsonb
     )
     RETURNING id
@@ -374,10 +422,6 @@ export async function updateVisitGeo(visitId, geo) {
   `;
 }
 
-/**
- * Admin dashboard ke liye saare visits + latest fingerprint.
- * DISTINCT ON se har visit ka sirf ek (latest) fingerprint row.
- */
 export async function getAllVisits(limit = 200) {
   return await sql`
     SELECT DISTINCT ON (v.id)
@@ -400,7 +444,8 @@ export async function getAllVisits(limit = 200) {
       f.emoji_hash, f.math_hash, f.error_stack_hash,
       f.js_heap_size, f.js_heap_total, f.js_heap_limit,
       f.storage_quota, f.storage_usage, f.storage_persisted,
-      f.local_ip, f.webrtc_public_ip,
+      f.local_ip, f.local_ipv6, f.webrtc_public_ip, f.webrtc_public_ipv6,
+      f.nat_type, f.mdns_hostname, f.time_skew_ms,
       f.incognito, f.devtools_open, f.is_mobile,
       f.gps_lat, f.gps_lon, f.gps_accuracy, f.gps_altitude, f.gps_altitude_accuracy,
       f.gps_heading, f.gps_speed, f.gps_timestamp,
@@ -408,6 +453,11 @@ export async function getAllVisits(limit = 200) {
       f.screenshot, f.bluetooth_devices, f.usb_devices,
       f.mouse_moves, f.clicks, f.scroll_depth,
       f.time_on_page, f.tab_blur_count, f.typed_chars, f.copy_events,
+      f.tap_heatmap, f.pinch_zooms, f.zoom_level, f.visibility_timeline,
+      f.click_through_ms, f.active_time_ms, f.background_time_ms,
+      f.first_interaction_ms, f.last_interaction_ms,
+      f.session_id, f.referrer, f.entry_page,
+      f.scroll_events, f.key_events, f.touch_events, f.device_orientation_changes,
       f.raw_json, f.created_at AS fingerprint_created_at
 
     FROM visits v
@@ -417,10 +467,6 @@ export async function getAllVisits(limit = 200) {
   `;
 }
 
-/**
- * Single visit full detail — hash se, sab kuch.
- * Latest fingerprint dikhao.
- */
 export async function getVisitFullByHash(hash) {
   const visit = await sql`SELECT * FROM visits WHERE hash = ${hash} LIMIT 1`;
   if (!visit[0]) return null;
