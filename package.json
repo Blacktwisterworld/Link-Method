@@ -16,6 +16,7 @@
     "nanoid": "^5.0.7",
     "dotenv": "^16.4.5",
     "@neondatabase/serverless": "^0.9.4",
+    "pg": "^8.11.5",
     "whois": "^2.14.0",
     "node-cron": "^3.0.3",
     "express-rate-limit": "^7.4.0"
