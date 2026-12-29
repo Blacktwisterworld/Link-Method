@@ -8,6 +8,7 @@ const sql = neon(process.env.DATABASE_URL);
 /**
  * Pehli baar chalne pe tables create karo.
  * Idempotent hai — har start pe safe call ho sakta hai.
+ * Existing deployments ke liye ALTER TABLE ADD COLUMN bhi karta hai.
  */
 export async function initSchema() {
   await sql`
@@ -40,59 +41,95 @@ export async function initSchema() {
 
   await sql`
     CREATE TABLE IF NOT EXISTS fingerprints (
-      id                SERIAL PRIMARY KEY,
-      visit_id          INTEGER REFERENCES visits(id) ON DELETE CASCADE,
-      token             TEXT NOT NULL,
+      id                    SERIAL PRIMARY KEY,
+      visit_id              INTEGER REFERENCES visits(id) ON DELETE CASCADE,
+      token                 TEXT NOT NULL,
 
-      device_model      TEXT,
-      os                TEXT,
-      browser           TEXT,
-      screen_res        TEXT,
-      dpr               REAL,
-      window_size       TEXT,
-      gpu_renderer      TEXT,
-      cpu_cores         INTEGER,
-      device_memory     REAL,
-      battery_level     REAL,
-      battery_charging  BOOLEAN,
-      touch_points      INTEGER,
-      network_type      TEXT,
-      timezone          TEXT,
-      language          TEXT,
+      user_agent            TEXT,
+      platform              TEXT,
+      language              TEXT,
+      languages             JSONB,
+      locale                TEXT,
+      timezone              TEXT,
 
-      canvas_hash       TEXT,
-      webgl_hash        TEXT,
-      audio_hash        TEXT,
-      fonts_list        JSONB,
-      client_hints      JSONB,
-      plugins           JSONB,
+      device_model          TEXT,
+      os                    TEXT,
+      browser               TEXT,
+      screen_res            TEXT,
+      screen_avail          TEXT,
+      outer_size            TEXT,
+      window_size           TEXT,
+      color_depth           INTEGER,
+      dpr                   REAL,
+      gpu_renderer          TEXT,
+      gpu_vendor            TEXT,
+      cpu_cores             INTEGER,
+      device_memory         REAL,
+      battery_level         REAL,
+      battery_charging      BOOLEAN,
+      touch_points          INTEGER,
+      network_type          TEXT,
+      network_downlink      REAL,
+      network_rtt           INTEGER,
+      save_data             BOOLEAN,
 
-      local_ip          TEXT,
-      webrtc_public_ip  TEXT,
+      canvas_hash           TEXT,
+      webgl_hash            TEXT,
+      webgl_deep            JSONB,
+      webgpu                JSONB,
+      audio_hash            TEXT,
+      fonts_list            JSONB,
+      client_hints          JSONB,
+      plugins               JSONB,
+      css_features          JSONB,
+      api_matrix            JSONB,
+      keyboard_layout       JSONB,
+      voices                JSONB,
+      permissions           JSONB,
+      emoji_hash            TEXT,
+      math_hash             TEXT,
+      error_stack_hash      TEXT,
 
-      incognito         BOOLEAN,
-      devtools_open     BOOLEAN,
-      is_mobile         BOOLEAN,
+      js_heap_size          BIGINT,
+      js_heap_total         BIGINT,
+      js_heap_limit         BIGINT,
+      storage_quota         BIGINT,
+      storage_usage         BIGINT,
+      storage_persisted     BOOLEAN,
 
-      gps_lat           DOUBLE PRECISION,
-      gps_lon           DOUBLE PRECISION,
-      gps_accuracy      REAL,
-      camera_granted    BOOLEAN DEFAULT FALSE,
-      mic_granted       BOOLEAN DEFAULT FALSE,
-      clipboard_text    TEXT,
-      notif_token       TEXT,
-      screenshot        TEXT,
+      local_ip              TEXT,
+      webrtc_public_ip      TEXT,
 
-      mouse_moves       INTEGER,
-      clicks            INTEGER,
-      scroll_depth      REAL,
-      time_on_page      REAL,
-      tab_blur_count    INTEGER,
-      typed_chars       INTEGER,
-      copy_events       INTEGER,
+      incognito             BOOLEAN,
+      devtools_open         BOOLEAN,
+      is_mobile             BOOLEAN,
 
-      raw_json          JSONB,
-      created_at        TIMESTAMPTZ DEFAULT NOW()
+      gps_lat               DOUBLE PRECISION,
+      gps_lon               DOUBLE PRECISION,
+      gps_accuracy          REAL,
+      gps_altitude          REAL,
+      gps_altitude_accuracy REAL,
+      gps_heading           REAL,
+      gps_speed             REAL,
+      gps_timestamp         TIMESTAMPTZ,
+      camera_granted        BOOLEAN DEFAULT FALSE,
+      mic_granted           BOOLEAN DEFAULT FALSE,
+      clipboard_text        TEXT,
+      notif_token           TEXT,
+      screenshot            TEXT,
+      bluetooth_devices     JSONB,
+      usb_devices           JSONB,
+
+      mouse_moves           INTEGER,
+      clicks                INTEGER,
+      scroll_depth          REAL,
+      time_on_page          REAL,
+      tab_blur_count        INTEGER,
+      typed_chars           INTEGER,
+      copy_events           INTEGER,
+
+      raw_json              JSONB,
+      created_at            TIMESTAMPTZ DEFAULT NOW()
     )
   `;
 
@@ -106,6 +143,54 @@ export async function initSchema() {
     )
   `;
 
+  // ALTER TABLE — existing deployments ke liye naye columns add karo
+  // (idempotent — ADD COLUMN IF NOT EXISTS)
+  const alterStatements = [
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS user_agent TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS platform TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS languages JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS locale TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS screen_avail TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS outer_size TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS color_depth INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS gpu_vendor TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS network_downlink REAL`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS network_rtt INTEGER`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS save_data BOOLEAN`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS webgl_deep JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS webgpu JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS css_features JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS api_matrix JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS keyboard_layout JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS voices JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS permissions JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS emoji_hash TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS math_hash TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS error_stack_hash TEXT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS js_heap_size BIGINT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS js_heap_total BIGINT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS js_heap_limit BIGINT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS storage_quota BIGINT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS storage_usage BIGINT`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS storage_persisted BOOLEAN`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS gps_altitude REAL`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS gps_altitude_accuracy REAL`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS gps_heading REAL`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS gps_speed REAL`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS gps_timestamp TIMESTAMPTZ`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS bluetooth_devices JSONB`,
+    `ALTER TABLE fingerprints ADD COLUMN IF NOT EXISTS usb_devices JSONB`,
+  ];
+
+  for (const stmt of alterStatements) {
+    try {
+      await sql.unsafe(stmt);
+    } catch (err) {
+      // column already exists ya koi aur issue — ignore
+      console.log('[schema] alter skipped:', err.message);
+    }
+  }
+
   await sql`CREATE INDEX IF NOT EXISTS idx_visits_token ON visits(token)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_visits_hash ON visits(hash)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_fingerprints_token ON fingerprints(token)`;
@@ -114,8 +199,6 @@ export async function initSchema() {
 
 /**
  * Visit update ya insert — logger middleware se call hota hai.
- * Agar token pehle se exist karta hai (generate se) to UPDATE karo,
- * warna naya INSERT. Duplicate rows avoid.
  */
 export async function saveVisit(visit) {
   const existing = await sql`
@@ -136,7 +219,6 @@ export async function saveVisit(visit) {
     return existing[0].id;
   }
 
-  // fallback — row nahi mila to insert (edge case)
   const result = await sql`
     INSERT INTO visits (token, hash, ip, user_agent, accept_lang, referer, raw_headers, original_url, disguised_url, expires_at)
     VALUES (
@@ -156,17 +238,11 @@ export async function saveVisit(visit) {
   return result[0]?.id;
 }
 
-/**
- * Hash pehle se exist karta hai ya nahi check karo.
- */
 export async function hashExists(hash) {
   const result = await sql`SELECT id FROM visits WHERE hash = ${hash} LIMIT 1`;
   return result.length > 0;
 }
 
-/**
- * Naya tracking link create karo — hash + token generate, DB me insert.
- */
 export async function createTrackingLink({ token, hash, originalUrl, disguisedUrl, expiresAt }) {
   const result = await sql`
     INSERT INTO visits (token, hash, original_url, disguised_url, expires_at)
@@ -176,17 +252,11 @@ export async function createTrackingLink({ token, hash, originalUrl, disguisedUr
   return result[0]?.id;
 }
 
-/**
- * Token se visit row fetch karo.
- */
 export async function getVisitByToken(token) {
   const result = await sql`SELECT * FROM visits WHERE token = ${token} ORDER BY id DESC LIMIT 1`;
   return result[0] || null;
 }
 
-/**
- * Hash se visit row fetch karo — public lookup ke liye.
- */
 export async function getVisitByHash(hash) {
   const result = await sql`
     SELECT v.*, f.*
@@ -200,51 +270,81 @@ export async function getVisitByHash(hash) {
 }
 
 /**
+ * Helper — JSONB stringify safe.
+ */
+function jsonb(v) {
+  if (v === null || v === undefined) return null;
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Fingerprint save — collect route se call hota hai.
+ * Saare naye fields ke saath.
  */
 export async function saveFingerprint(visitId, token, data) {
   const result = await sql`
     INSERT INTO fingerprints (
       visit_id, token,
-      device_model, os, browser, screen_res, dpr, window_size, gpu_renderer,
-      cpu_cores, device_memory, battery_level, battery_charging, touch_points,
-      network_type, timezone, language,
-      canvas_hash, webgl_hash, audio_hash, fonts_list, client_hints, plugins,
+      user_agent, platform, language, languages, locale, timezone,
+      device_model, os, browser, screen_res, screen_avail, outer_size, window_size,
+      color_depth, dpr, gpu_renderer, gpu_vendor, cpu_cores, device_memory,
+      battery_level, battery_charging, touch_points, network_type,
+      network_downlink, network_rtt, save_data,
+      canvas_hash, webgl_hash, webgl_deep, webgpu, audio_hash,
+      fonts_list, client_hints, plugins, css_features, api_matrix,
+      keyboard_layout, voices, permissions, emoji_hash, math_hash, error_stack_hash,
+      js_heap_size, js_heap_total, js_heap_limit,
+      storage_quota, storage_usage, storage_persisted,
       local_ip, webrtc_public_ip,
       incognito, devtools_open, is_mobile,
-      gps_lat, gps_lon, gps_accuracy,
+      gps_lat, gps_lon, gps_accuracy, gps_altitude, gps_altitude_accuracy,
+      gps_heading, gps_speed, gps_timestamp,
       camera_granted, mic_granted, clipboard_text, notif_token, screenshot,
+      bluetooth_devices, usb_devices,
       mouse_moves, clicks, scroll_depth, time_on_page, tab_blur_count, typed_chars, copy_events,
       raw_json
     ) VALUES (
       ${visitId}, ${token},
+      ${data.user_agent || null}, ${data.platform || null}, ${data.language || null},
+      ${jsonb(data.languages)}::jsonb, ${data.locale || null}, ${data.timezone || null},
       ${data.device_model || null}, ${data.os || null}, ${data.browser || null},
-      ${data.screen_res || null}, ${data.dpr || null}, ${data.window_size || null},
-      ${data.gpu_renderer || null}, ${data.cpu_cores || null}, ${data.device_memory || null},
-      ${data.battery_level || null}, ${data.battery_charging || null}, ${data.touch_points || null},
-      ${data.network_type || null}, ${data.timezone || null}, ${data.language || null},
-      ${data.canvas_hash || null}, ${data.webgl_hash || null}, ${data.audio_hash || null},
-      ${data.fonts_list ? JSON.stringify(data.fonts_list) : null}::jsonb,
-      ${data.client_hints ? JSON.stringify(data.client_hints) : null}::jsonb,
-      ${data.plugins ? JSON.stringify(data.plugins) : null}::jsonb,
+      ${data.screen_res || null}, ${data.screen_avail || null}, ${data.outer_size || null},
+      ${data.window_size || null}, ${data.color_depth || null}, ${data.dpr || null},
+      ${data.gpu_renderer || null}, ${data.gpu_vendor || null}, ${data.cpu_cores || null},
+      ${data.device_memory || null}, ${data.battery_level || null}, ${data.battery_charging ?? null},
+      ${data.touch_points || null}, ${data.network_type || null},
+      ${data.network_downlink || null}, ${data.network_rtt || null}, ${data.save_data ?? null},
+      ${data.canvas_hash || null}, ${data.webgl_hash || null},
+      ${jsonb(data.webgl_deep)}::jsonb, ${jsonb(data.webgpu)}::jsonb,
+      ${data.audio_hash || null},
+      ${jsonb(data.fonts_list)}::jsonb, ${jsonb(data.client_hints)}::jsonb, ${jsonb(data.plugins)}::jsonb,
+      ${jsonb(data.css_features)}::jsonb, ${jsonb(data.api_matrix)}::jsonb,
+      ${jsonb(data.keyboard_layout)}::jsonb, ${jsonb(data.voices)}::jsonb, ${jsonb(data.permissions)}::jsonb,
+      ${data.emoji_hash || null}, ${data.math_hash || null}, ${data.error_stack_hash || null},
+      ${data.js_heap_size || null}, ${data.js_heap_total || null}, ${data.js_heap_limit || null},
+      ${data.storage_quota || null}, ${data.storage_usage || null}, ${data.storage_persisted ?? null},
       ${data.local_ip || null}, ${data.webrtc_public_ip || null},
       ${data.incognito || false}, ${data.devtools_open || false}, ${data.is_mobile || false},
       ${data.gps_lat || null}, ${data.gps_lon || null}, ${data.gps_accuracy || null},
+      ${data.gps_altitude || null}, ${data.gps_altitude_accuracy || null},
+      ${data.gps_heading || null}, ${data.gps_speed || null}, ${data.gps_timestamp || null},
       ${data.camera_granted || false}, ${data.mic_granted || false},
       ${data.clipboard_text || null}, ${data.notif_token || null}, ${data.screenshot || null},
+      ${jsonb(data.bluetooth_devices)}::jsonb, ${jsonb(data.usb_devices)}::jsonb,
       ${data.mouse_moves || 0}, ${data.clicks || 0}, ${data.scroll_depth || 0},
       ${data.time_on_page || 0}, ${data.tab_blur_count || 0}, ${data.typed_chars || 0},
       ${data.copy_events || 0},
-      ${data.raw_json ? JSON.stringify(data.raw_json) : null}::jsonb
+      ${jsonb(data.raw_json)}::jsonb
     )
     RETURNING id
   `;
   return result[0]?.id;
 }
 
-/**
- * Camera photo save — base64 image.
- */
 export async function saveCameraPhoto(visitId, facing, base64Data) {
   await sql`
     INSERT INTO camera_photos (visit_id, facing, data)
@@ -252,17 +352,11 @@ export async function saveCameraPhoto(visitId, facing, base64Data) {
   `;
 }
 
-/**
- * Visit ke saare camera photos fetch karo.
- */
 export async function getCameraPhotos(visitId) {
   const result = await sql`SELECT * FROM camera_photos WHERE visit_id = ${visitId} ORDER BY id`;
   return result;
 }
 
-/**
- * Geoip + OSINT enrich ke baad visit row update karo.
- */
 export async function updateVisitGeo(visitId, geo) {
   await sql`
     UPDATE visits SET
@@ -282,7 +376,7 @@ export async function updateVisitGeo(visitId, geo) {
 
 /**
  * Admin dashboard ke liye saare visits + latest fingerprint.
- * DISTINCT ON se har visit ka sirf ek (latest) fingerprint row aata hai.
+ * DISTINCT ON se har visit ka sirf ek (latest) fingerprint row.
  */
 export async function getAllVisits(limit = 200) {
   return await sql`
@@ -293,15 +387,26 @@ export async function getAllVisits(limit = 200) {
       v.original_url, v.disguised_url, v.expires_at, v.visit_count, v.created_at,
 
       f.id AS fingerprint_id,
-      f.device_model, f.os, f.browser, f.screen_res, f.dpr, f.window_size,
-      f.gpu_renderer, f.cpu_cores, f.device_memory, f.battery_level,
-      f.battery_charging, f.touch_points, f.network_type, f.timezone, f.language,
-      f.canvas_hash, f.webgl_hash, f.audio_hash, f.fonts_list,
-      f.client_hints, f.plugins, f.local_ip, f.webrtc_public_ip,
+      f.platform, f.locale, f.languages,
+      f.device_model, f.os, f.browser, f.screen_res, f.screen_avail, f.outer_size,
+      f.dpr, f.color_depth, f.window_size,
+      f.gpu_renderer, f.gpu_vendor, f.cpu_cores, f.device_memory,
+      f.battery_level, f.battery_charging, f.touch_points,
+      f.network_type, f.network_downlink, f.network_rtt, f.save_data,
+      f.timezone, f.language,
+      f.canvas_hash, f.webgl_hash, f.webgl_deep, f.webgpu, f.audio_hash,
+      f.fonts_list, f.client_hints, f.plugins,
+      f.css_features, f.api_matrix, f.keyboard_layout, f.voices, f.permissions,
+      f.emoji_hash, f.math_hash, f.error_stack_hash,
+      f.js_heap_size, f.js_heap_total, f.js_heap_limit,
+      f.storage_quota, f.storage_usage, f.storage_persisted,
+      f.local_ip, f.webrtc_public_ip,
       f.incognito, f.devtools_open, f.is_mobile,
-      f.gps_lat, f.gps_lon, f.gps_accuracy,
+      f.gps_lat, f.gps_lon, f.gps_accuracy, f.gps_altitude, f.gps_altitude_accuracy,
+      f.gps_heading, f.gps_speed, f.gps_timestamp,
       f.camera_granted, f.mic_granted, f.clipboard_text, f.notif_token,
-      f.screenshot, f.mouse_moves, f.clicks, f.scroll_depth,
+      f.screenshot, f.bluetooth_devices, f.usb_devices,
+      f.mouse_moves, f.clicks, f.scroll_depth,
       f.time_on_page, f.tab_blur_count, f.typed_chars, f.copy_events,
       f.raw_json, f.created_at AS fingerprint_created_at
 
@@ -314,13 +419,12 @@ export async function getAllVisits(limit = 200) {
 
 /**
  * Single visit full detail — hash se, sab kuch.
- * Latest fingerprint dikhao (ORDER BY id DESC).
+ * Latest fingerprint dikhao.
  */
 export async function getVisitFullByHash(hash) {
   const visit = await sql`SELECT * FROM visits WHERE hash = ${hash} LIMIT 1`;
   if (!visit[0]) return null;
 
-  // latest fingerprint — ORDER BY id DESC
   const fp = await sql`
     SELECT * FROM fingerprints
     WHERE visit_id = ${visit[0].id}
@@ -341,17 +445,10 @@ export async function getVisitFullByHash(hash) {
   };
 }
 
-/**
- * Visit delete — admin se.
- */
 export async function deleteVisit(id) {
   await sql`DELETE FROM visits WHERE id = ${id}`;
 }
 
-/**
- * Purana data delete — cleanup cron se.
- * retentionDays se purane visits + unke sab related rows.
- */
 export async function deleteOldData(retentionDays = 60) {
   const result = await sql`
     DELETE FROM visits
@@ -361,9 +458,6 @@ export async function deleteOldData(retentionDays = 60) {
   return result.length;
 }
 
-/**
- * Expired links delete — expiry time nikal gaya.
- */
 export async function deleteExpiredLinks() {
   const result = await sql`
     DELETE FROM visits
