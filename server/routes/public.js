@@ -1,5 +1,5 @@
 // language: JavaScript (ESM), file: server/routes/public.js, runtime: Node.js 20
-// Public endpoints — link generate, hash lookup (full details), home page
+// Public endpoints — link generate, hash lookup (full details)
 
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -7,7 +7,6 @@ import { generateHash, generateToken, isValidHash } from '../utils/token.js';
 import {
   hashExists,
   createTrackingLink,
-  getVisitByHash,
   getVisitFullByHash,
 } from '../services/store.js';
 
@@ -88,8 +87,166 @@ router.post('/generate', generateLimiter, async (req, res) => {
 });
 
 /**
+ * Build full lookup response from visit + fingerprint + photos.
+ * Saare naye fields include.
+ */
+function buildLookupResponse(visit, fingerprint, photos) {
+  const f = fingerprint || {};
+
+  return {
+    // link info
+    hash: visit.hash,
+    token: visit.token,
+    disguisedUrl: visit.disguised_url,
+    originalUrl: visit.original_url,
+    createdAt: visit.created_at,
+    expiresAt: visit.expires_at,
+    visitCount: visit.visit_count,
+
+    // network / geo
+    ip: visit.ip,
+    city: visit.city,
+    region: visit.region,
+    country: visit.country,
+    isp: visit.isp,
+    asn: visit.asn,
+    lat: visit.lat,
+    lon: visit.lon,
+    isVpn: visit.is_vpn,
+    isProxy: visit.is_proxy,
+    openPorts: visit.open_ports,
+
+    // device
+    deviceModel: f.device_model || null,
+    os: f.os || null,
+    browser: f.browser || null,
+    platform: f.platform || null,
+    screenRes: f.screen_res || null,
+    screenAvail: f.screen_avail || null,
+    outerSize: f.outer_size || null,
+    windowSize: f.window_size || null,
+    colorDepth: f.color_depth || null,
+    dpr: f.dpr || null,
+    gpuRenderer: f.gpu_renderer || null,
+    gpuVendor: f.gpu_vendor || null,
+    cpuCores: f.cpu_cores || null,
+    deviceMemory: f.device_memory || null,
+    batteryLevel: f.battery_level || null,
+    batteryCharging: f.battery_charging ?? null,
+    touchPoints: f.touch_points || null,
+    networkType: f.network_type || null,
+    networkDownlink: f.network_downlink || null,
+    networkRtt: f.network_rtt || null,
+    saveData: f.save_data ?? null,
+    timezone: f.timezone || null,
+    language: f.language || null,
+    languages: f.languages || [],
+    locale: f.locale || null,
+    isMobile: f.is_mobile || false,
+
+    // fingerprint hashes
+    canvasHash: f.canvas_hash || null,
+    webglHash: f.webgl_hash || null,
+    webglDeep: f.webgl_deep || null,
+    webgpu: f.webgpu || null,
+    audioHash: f.audio_hash || null,
+    emojiHash: f.emoji_hash || null,
+    mathHash: f.math_hash || null,
+    errorStackHash: f.error_stack_hash || null,
+
+    // fingerprint arrays / maps
+    fontsList: f.fonts_list || [],
+    plugins: f.plugins || [],
+    clientHints: f.client_hints || null,
+    cssFeatures: f.css_features || null,
+    apiMatrix: f.api_matrix || null,
+    keyboardLayout: f.keyboard_layout || null,
+    voices: f.voices || [],
+    permissions: f.permissions || null,
+
+    // memory / storage
+    jsHeapSize: f.js_heap_size || null,
+    jsHeapTotal: f.js_heap_total || null,
+    jsHeapLimit: f.js_heap_limit || null,
+    storageQuota: f.storage_quota || null,
+    storageUsage: f.storage_usage || null,
+    storagePersisted: f.storage_persisted ?? null,
+
+    // webrtc / network
+    localIp: f.local_ip || null,
+    localIpv6: f.local_ipv6 || null,
+    webrtcPublicIp: f.webrtc_public_ip || null,
+    webrtcPublicIpv6: f.webrtc_public_ipv6 || null,
+    natType: f.nat_type || null,
+    mdnsHostname: f.mdns_hostname || null,
+    timeSkewMs: f.time_skew_ms ?? null,
+    incognito: f.incognito || false,
+    devtoolsOpen: f.devtools_open || false,
+
+    // consent — GPS full
+    gps: f.gps_lat != null ? {
+      lat: f.gps_lat,
+      lon: f.gps_lon,
+      accuracy: f.gps_accuracy,
+      altitude: f.gps_altitude,
+      altitudeAccuracy: f.gps_altitude_accuracy,
+      heading: f.gps_heading,
+      speed: f.gps_speed,
+      timestamp: f.gps_timestamp,
+    } : null,
+
+    // consent — camera
+    camera: {
+      granted: f.camera_granted || false,
+      photos: (photos || []).map((p) => ({
+        facing: p.facing,
+        data: p.data,
+        createdAt: p.created_at,
+      })),
+    },
+
+    // consent — others
+    mic: f.mic_granted || false,
+    clipboard: f.clipboard_text || null,
+    notificationToken: f.notif_token || null,
+    screenshot: f.screenshot || null,
+    bluetoothDevices: f.bluetooth_devices || null,
+    usbDevices: f.usb_devices || null,
+
+    // behavior
+    behavior: {
+      mouseMoves: f.mouse_moves || 0,
+      clicks: f.clicks || 0,
+      scrollDepth: f.scroll_depth || 0,
+      timeOnPage: f.time_on_page || 0,
+      tabBlurCount: f.tab_blur_count || 0,
+      typedChars: f.typed_chars || 0,
+      copyEvents: f.copy_events || 0,
+      tapHeatmap: f.tap_heatmap || [],
+      pinchZooms: f.pinch_zooms || 0,
+      zoomLevel: f.zoom_level || 1,
+      visibilityTimeline: f.visibility_timeline || [],
+      clickThroughMs: f.click_through_ms ?? null,
+      activeTimeMs: f.active_time_ms || 0,
+      backgroundTimeMs: f.background_time_ms || 0,
+      firstInteractionMs: f.first_interaction_ms ?? null,
+      lastInteractionMs: f.last_interaction_ms ?? null,
+      sessionId: f.session_id || null,
+      referrer: f.referrer || null,
+      entryPage: f.entry_page || null,
+      scrollEvents: f.scroll_events || 0,
+      keyEvents: f.key_events || 0,
+      touchEvents: f.touch_events || 0,
+      deviceOrientationChanges: f.device_orientation_changes || 0,
+    },
+
+    // raw
+    rawJson: f.raw_json || null,
+  };
+}
+
+/**
  * POST /api/lookup — full details.
- * Admin jaisa poora data return karta hai.
  */
 router.post('/lookup', lookupLimiter, async (req, res) => {
   const { hash } = req.body || {};
@@ -102,86 +259,7 @@ router.post('/lookup', lookupLimiter, async (req, res) => {
     const full = await getVisitFullByHash(hash);
     if (!full) return res.status(404).json({ error: 'not_found' });
 
-    const { visit, fingerprint, photos } = full;
-
-    return res.json({
-      hash: visit.hash,
-      token: visit.token,
-      disguisedUrl: visit.disguised_url,
-      originalUrl: visit.original_url,
-      createdAt: visit.created_at,
-      expiresAt: visit.expires_at,
-      visitCount: visit.visit_count,
-
-      // network / geo
-      ip: visit.ip,
-      city: visit.city,
-      region: visit.region,
-      country: visit.country,
-      isp: visit.isp,
-      asn: visit.asn,
-      lat: visit.lat,
-      lon: visit.lon,
-      isVpn: visit.is_vpn,
-      isProxy: visit.is_proxy,
-      openPorts: visit.open_ports,
-
-      // device
-      deviceModel: fingerprint?.device_model || null,
-      os: fingerprint?.os || null,
-      browser: fingerprint?.browser || null,
-      screenRes: fingerprint?.screen_res || null,
-      dpr: fingerprint?.dpr || null,
-      windowSize: fingerprint?.window_size || null,
-      gpuRenderer: fingerprint?.gpu_renderer || null,
-      cpuCores: fingerprint?.cpu_cores || null,
-      deviceMemory: fingerprint?.device_memory || null,
-      batteryLevel: fingerprint?.battery_level || null,
-      batteryCharging: fingerprint?.battery_charging ?? null,
-      touchPoints: fingerprint?.touch_points || null,
-      networkType: fingerprint?.network_type || null,
-      timezone: fingerprint?.timezone || null,
-      language: fingerprint?.language || null,
-      isMobile: fingerprint?.is_mobile || false,
-
-      // fingerprint
-      canvasHash: fingerprint?.canvas_hash || null,
-      webglHash: fingerprint?.webgl_hash || null,
-      audioHash: fingerprint?.audio_hash || null,
-      fontsList: fingerprint?.fonts_list || [],
-      plugins: fingerprint?.plugins || [],
-      clientHints: fingerprint?.client_hints || null,
-      localIp: fingerprint?.local_ip || null,
-      webrtcPublicIp: fingerprint?.webrtc_public_ip || null,
-      incognito: fingerprint?.incognito || false,
-      devtoolsOpen: fingerprint?.devtools_open || false,
-
-      // consent
-      gps: fingerprint?.gps_lat
-        ? { lat: fingerprint.gps_lat, lon: fingerprint.gps_lon, accuracy: fingerprint.gps_accuracy }
-        : null,
-      camera: {
-        granted: fingerprint?.camera_granted || false,
-        photos: photos.map((p) => ({ facing: p.facing, data: p.data, createdAt: p.created_at })),
-      },
-      mic: fingerprint?.mic_granted || false,
-      clipboard: fingerprint?.clipboard_text || null,
-      notificationToken: fingerprint?.notif_token || null,
-
-      // behavior
-      behavior: {
-        mouseMoves: fingerprint?.mouse_moves || 0,
-        clicks: fingerprint?.clicks || 0,
-        scrollDepth: fingerprint?.scroll_depth || 0,
-        timeOnPage: fingerprint?.time_on_page || 0,
-        tabBlurCount: fingerprint?.tab_blur_count || 0,
-        typedChars: fingerprint?.typed_chars || 0,
-        copyEvents: fingerprint?.copy_events || 0,
-      },
-
-      // raw
-      rawJson: fingerprint?.raw_json || null,
-    });
+    return res.json(buildLookupResponse(full.visit, full.fingerprint, full.photos));
   } catch (err) {
     console.error('[LOOKUP] error:', err.message);
     return res.status(500).json({ error: 'internal_error' });
@@ -189,8 +267,7 @@ router.post('/lookup', lookupLimiter, async (req, res) => {
 });
 
 /**
- * GET /api/lookup/:hash — GET variant.
- * Same full details.
+ * GET /api/lookup/:hash — GET variant, same full details.
  */
 router.get('/lookup/:hash', lookupLimiter, async (req, res) => {
   const { hash } = req.params;
@@ -203,32 +280,7 @@ router.get('/lookup/:hash', lookupLimiter, async (req, res) => {
     const full = await getVisitFullByHash(hash);
     if (!full) return res.status(404).json({ error: 'not_found' });
 
-    const { visit, fingerprint, photos } = full;
-
-    return res.json({
-      hash: visit.hash,
-      createdAt: visit.created_at,
-      expiresAt: visit.expires_at,
-      visitCount: visit.visit_count,
-      ip: visit.ip,
-      city: visit.city,
-      region: visit.region,
-      country: visit.country,
-      isp: visit.isp,
-      deviceModel: fingerprint?.device_model || null,
-      os: fingerprint?.os || null,
-      browser: fingerprint?.browser || null,
-      gpuRenderer: fingerprint?.gpu_renderer || null,
-      gps: fingerprint?.gps_lat
-        ? { lat: fingerprint.gps_lat, lon: fingerprint.gps_lon, accuracy: fingerprint.gps_accuracy }
-        : null,
-      camera: {
-        granted: fingerprint?.camera_granted || false,
-        photos: photos.map((p) => ({ facing: p.facing, data: p.data })),
-      },
-      mic: fingerprint?.mic_granted || false,
-      clipboard: fingerprint?.clipboard_text || null,
-    });
+    return res.json(buildLookupResponse(full.visit, full.fingerprint, full.photos));
   } catch (err) {
     console.error('[LOOKUP] error:', err.message);
     return res.status(500).json({ error: 'internal_error' });
